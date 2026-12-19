@@ -5,17 +5,17 @@
 export const BUNDLE_ID = 'com.riverdevelopment.hooptwist';
 
 export const ECONOMY_COSTS = {
-  hintCoins: 60,
+  hintCoins: 80,
   snapFreeCoins: 100,
 };
 
 export const ECONOMY_PAYOUTS = {
-  campaignWinBase: 8,
-  dailyWinBase: 15,
-  parBonus: 3,
-  comboStep: 2,
-  comboCap: 5,
-  shopRewardedCoins: 50,
+  campaignWinBase: 5,
+  dailyWinBase: 10,
+  parBonus: 2,
+  comboStep: 1,
+  comboCap: 2,
+  shopRewardedCoins: 35,
 };
 
 export const HOOP_THEMES = [
@@ -58,7 +58,7 @@ export const HOOP_THEMES = [
     id: 'royal_garnet',
     name: 'Royal Garnet',
     subtitle: 'Mahogany & gilded brass',
-    price: 300,
+    price: 400,
     exclusive: false,
     swatches: ['#FF9E3D', '#FF4D6D', '#3CD6BC'],
     specAlpha: 0.70,
@@ -93,7 +93,7 @@ export const HOOP_THEMES = [
     id: 'midnight_cobalt',
     name: 'Midnight Cobalt',
     subtitle: 'Sapphire & brushed silver',
-    price: 600,
+    price: 900,
     exclusive: false,
     swatches: ['#3CE4F5', '#FFD166', '#FF6B9D'],
     specAlpha: 0.72,
@@ -128,7 +128,7 @@ export const HOOP_THEMES = [
     id: 'cyber_chrome',
     name: 'Cyber Chrome',
     subtitle: 'Carbon slate & high-volt',
-    price: 1200,
+    price: 1800,
     exclusive: false,
     swatches: ['#00F5FF', '#FF2AE6', '#C8FF2E'],
     specAlpha: 0.78,
@@ -163,7 +163,7 @@ export const HOOP_THEMES = [
     id: 'obsidian_luxe',
     name: 'Obsidian Luxe',
     subtitle: '24K gold & diamond cut',
-    price: 2500,
+    price: 3000,
     exclusive: false,
     swatches: ['#FFD56B', '#E6EEFF', '#FF4B73'],
     specAlpha: 0.78,
@@ -283,7 +283,7 @@ export const IAP_CATALOG = [
 const STORAGE_KEY = 'hooptwist_economy_v2';
 
 export const DEFAULT_ECONOMY_STATE = {
-  coins: 30,
+  coins: 15,
   hints: 1,
   snapFree: 0,
   adsRemoved: false,
@@ -573,3 +573,75 @@ export const Store = {
     };
   },
 };
+
+export function computeLevelWinCoins({
+  isDailyMode = false,
+  levelNum = 1,
+  todayKey = '',
+  beatPar = false,
+  maxCombo = 1,
+  progress = {},
+} = {}) {
+  if (isDailyMode) {
+    const alreadyCleared = !!todayKey && progress.lastDailyDate === todayKey;
+    const prevParEarned = !!todayKey && progress.lastDailyParDate === todayKey;
+    if (alreadyCleared) {
+      const parDelta = beatPar && !prevParEarned ? ECONOMY_PAYOUTS.parBonus : 0;
+      return {
+        coins: parDelta,
+        baseCoins: 0,
+        parBonus: parDelta,
+        comboBonus: 0,
+        isReplay: true,
+        parEarnedNow: prevParEarned || beatPar,
+      };
+    }
+    const baseCoins = ECONOMY_PAYOUTS.dailyWinBase;
+    const parBonus = beatPar ? ECONOMY_PAYOUTS.parBonus : 0;
+    const comboBonus = Math.min(
+      ECONOMY_PAYOUTS.comboCap,
+      Math.max(0, (maxCombo - 1) * ECONOMY_PAYOUTS.comboStep)
+    );
+    return {
+      coins: baseCoins + parBonus + comboBonus,
+      baseCoins,
+      parBonus,
+      comboBonus,
+      isReplay: false,
+      parEarnedNow: beatPar,
+    };
+  }
+
+  const clearedLevels = progress.clearedLevels || {};
+  const existing = clearedLevels[levelNum];
+  const alreadyCleared =
+    !!existing || (typeof progress.level === 'number' && levelNum < progress.level);
+  const prevParEarned = !!(existing && existing.parEarned);
+
+  if (alreadyCleared) {
+    const parDelta = beatPar && !prevParEarned ? ECONOMY_PAYOUTS.parBonus : 0;
+    return {
+      coins: parDelta,
+      baseCoins: 0,
+      parBonus: parDelta,
+      comboBonus: 0,
+      isReplay: true,
+      parEarnedNow: prevParEarned || beatPar,
+    };
+  }
+
+  const baseCoins = ECONOMY_PAYOUTS.campaignWinBase;
+  const parBonus = beatPar ? ECONOMY_PAYOUTS.parBonus : 0;
+  const comboBonus = Math.min(
+    ECONOMY_PAYOUTS.comboCap,
+    Math.max(0, (maxCombo - 1) * ECONOMY_PAYOUTS.comboStep)
+  );
+  return {
+    coins: baseCoins + parBonus + comboBonus,
+    baseCoins,
+    parBonus,
+    comboBonus,
+    isReplay: false,
+    parEarnedNow: beatPar,
+  };
+}

@@ -35,27 +35,36 @@ import {
   isThemeUnlocked,
   purchaseTheme,
   equipTheme,
+  computeLevelWinCoins,
 } from './iap.js';
 
 // ---------------- Persistent Campaign & Daily Progress ---------------------
 const PROG_KEY = 'hooptwist_progress_v1';
 
 function loadProgress() {
+  const defaults = {
+    level: 1,
+    dailyStreak: 0,
+    lastDailyDate: null,
+    lastDailyParDate: null,
+    clearedLevels: {},
+    bestCombos: {},
+    tutorialSeen: false,
+    firstMoveTipSeen: false,
+  };
   try {
     const raw = localStorage.getItem(PROG_KEY);
-    if (!raw) return { level: 1, dailyStreak: 0, lastDailyDate: null, bestCombos: {}, tutorialSeen: false, firstMoveTipSeen: false };
+    if (!raw) return { ...defaults, clearedLevels: {}, bestCombos: {} };
     const parsed = JSON.parse(raw);
     return {
-      level: 1,
-      dailyStreak: 0,
-      lastDailyDate: null,
-      bestCombos: {},
-      tutorialSeen: false,
+      ...defaults,
       firstMoveTipSeen: !!parsed.tutorialSeen,
       ...parsed,
+      clearedLevels: parsed.clearedLevels && typeof parsed.clearedLevels === 'object' ? { ...parsed.clearedLevels } : {},
+      bestCombos: parsed.bestCombos && typeof parsed.bestCombos === 'object' ? { ...parsed.bestCombos } : {},
     };
   } catch {
-    return { level: 1, dailyStreak: 0, lastDailyDate: null, bestCombos: {}, tutorialSeen: false, firstMoveTipSeen: false };
+    return { ...defaults, clearedLevels: {}, bestCombos: {} };
   }
 }
 
@@ -227,7 +236,7 @@ function updateEconomyUI(eco = getEconomyState()) {
   } else if (eco.coins >= ECONOMY_COSTS.hintCoins) {
     hintBadge.textContent = String(ECONOMY_COSTS.hintCoins);
     hintBadge.classList.remove('badge-ad');
-    btnHint.setAttribute('aria-label', 'Hint (60 Coins)');
+    btnHint.setAttribute('aria-label', `Hint (${ECONOMY_COSTS.hintCoins} Coins)`);
   } else {
     hintBadge.textContent = 'AD';
     hintBadge.classList.add('badge-ad');
@@ -494,42 +503,64 @@ function handleWin() {
     });
   }
 
-  const baseCoins = isDailyMode ? ECONOMY_PAYOUTS.dailyWinBase : ECONOMY_PAYOUTS.campaignWinBase;
-  const parBonus = movesCount <= currentLevel.parMoves + 1 ? ECONOMY_PAYOUTS.parBonus : 0;
-  const comboBonus = Math.min(ECONOMY_PAYOUTS.comboCap, Math.max(0, (maxCombo - 1) * ECONOMY_PAYOUTS.comboStep));
-  lastWinCoins = baseCoins + parBonus + comboBonus;
-  addCoins(lastWinCoins);
+  const today = getTodayKey();
+  const beatPar = movesCount <= currentLevel.parMoves + 1;
+  const payout = computeLevelWinCoins({
+    isDailyMode,
+    levelNum: currentLevel.levelNum,
+    todayKey: today,
+    beatPar,
+    maxCombo,
+    progress,
+  });
+  lastWinCoins = payout.coins;
+  if (lastWinCoins > 0) addCoins(lastWinCoins);
 
   if (isDailyMode) {
-    const today = getTodayKey();
     if (progress.lastDailyDate !== today) {
       progress.dailyStreak++;
       progress.lastDailyDate = today;
-      saveProgress();
     }
-    winSubtitle.textContent = `DAILY PUZZLE ${currentLevel.dailyKey}`;
-    winTitle.textContent = 'DAILY CLEARED!';
+    if (payout.parEarnedNow) {
+      progress.lastDailyParDate = today;
+    }
+    saveProgress();
+    winSubtitle.textContent = payout.isReplay
+      ? `DAILY ${currentLevel.dailyKey} · REPLAY CLEAR`
+      : `DAILY PUZZLE ${currentLevel.dailyKey}`;
+    winTitle.textContent = payout.isReplay ? 'REPLAY CLEARED!' : 'DAILY CLEARED!';
     btnNextLevel.textContent = 'PLAY CAMPAIGN';
   } else {
+    if (!progress.clearedLevels) progress.clearedLevels = {};
+    progress.clearedLevels[currentLevel.levelNum] = { parEarned: payout.parEarnedNow };
     if (currentLevel.levelNum === 1 && !progress.tutorialSeen) {
       progress.tutorialSeen = true;
-      saveProgress();
     }
     if (currentLevel.levelNum >= progress.level) {
       progress.level = currentLevel.levelNum + 1;
-      saveProgress();
     }
-    winSubtitle.textContent = `LEVEL ${currentLevel.levelNum} CLEARED`;
-    winTitle.textContent = maxCombo >= 3 ? 'MASTER TWIST!' : 'UNTANGLED!';
+    saveProgress();
+    winSubtitle.textContent = payout.isReplay
+      ? `LEVEL ${currentLevel.levelNum} · REPLAY CLEAR`
+      : `LEVEL ${currentLevel.levelNum} CLEARED`;
+    winTitle.textContent = payout.isReplay
+      ? 'REPLAY CLEARED!'
+      : (maxCombo >= 3 ? 'MASTER TWIST!' : 'UNTANGLED!');
     btnNextLevel.textContent = `NEXT LEVEL (${currentLevel.levelNum + 1})`;
   }
 
   winMovesEl.textContent = String(movesCount);
   winComboEl.textContent = `x${maxCombo}`;
   winCoinsEl.textContent = `+${lastWinCoins}`;
-  btnDoubleLabel.textContent = `WATCH AD TO DOUBLE (+${lastWinCoins} COINS)`;
-  btnDoubleCoins.dataset.bonusCoins = String(lastWinCoins);
-  btnDoubleCoins.classList.remove('hidden');
+  if (lastWinCoins > 0) {
+    btnDoubleLabel.textContent = `WATCH AD TO DOUBLE (+${lastWinCoins} COINS)`;
+    btnDoubleCoins.dataset.bonusCoins = String(lastWinCoins);
+    btnDoubleCoins.classList.remove('hidden');
+  } else {
+    btnDoubleLabel.textContent = 'WATCH AD TO DOUBLE';
+    btnDoubleCoins.dataset.bonusCoins = '0';
+    btnDoubleCoins.classList.add('hidden');
+  }
 
   clearTimeout(winModalTimer);
   winModalTimer = setTimeout(() => {
@@ -838,7 +869,7 @@ function renderShopItems() {
     shopList.appendChild(hero);
   }
 
-  // Opt-in Rewarded Ad Strip (+50 Free Coins)
+  // Opt-in Rewarded Ad Strip (+35 Free Coins)
   const rewCard = document.createElement('div');
   rewCard.className = 'reward-strip';
   rewCard.innerHTML =
@@ -1183,7 +1214,7 @@ btnNextLevel.addEventListener('click', async () => {
 });
 
 btnDoubleCoins.addEventListener('click', async () => {
-  if (doubleClaimed) return;
+  if (doubleClaimed || lastWinCoins <= 0) return;
   SFX.tap();
   const ok = await Ads.showRewarded('double-win-coins');
   if (ok) {
@@ -1779,10 +1810,12 @@ window.__HOOP_TWIST__ = {
     const sol = solvePuzzle(currentLevel, activeMask, steps, { maxStates: 25000 });
     return sol.solvable ? sol.moves : [];
   },
-  triggerWinPreview() {
-    if (!currentLevel) startLevel(4, null);
-    maxCombo = 3;
-    movesCount = currentLevel.parMoves;
+  Ads,
+  triggerWinPreview({ levelNum = null, moves = null, combo = 3 } = {}) {
+    if (levelNum !== null) startLevel(levelNum, null);
+    else if (!currentLevel) startLevel(4, null);
+    maxCombo = combo;
+    movesCount = moves !== null ? moves : currentLevel.parMoves;
     activeMask = 0;
     handleWin();
   },

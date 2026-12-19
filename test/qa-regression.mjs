@@ -78,7 +78,7 @@ try {
 
     const homeState = await page.evaluate(() => window.__HOOP_TWIST__.getState());
     assert.equal(homeState.viewMode, 'home', dev.name + ': must start on home');
-    assert.equal(homeState.economy.coins, 30, dev.name + ': starting coins must be 30');
+    assert.equal(homeState.economy.coins, 15, dev.name + ': starting coins must be 15');
     assert.equal(homeState.economy.hints, 1, dev.name + ': starting hints must be 1');
     assert.equal(homeState.economy.snapFree, 0, dev.name + ': starting snapFree must be 0');
     assert.equal(homeState.economy.equippedTheme, 'emerald_atelier', dev.name + ': default theme must be emerald_atelier');
@@ -165,7 +165,7 @@ try {
     });
     assert.equal(winInfo.modalVisible, true, dev.name + ': Win modal must show after clearing Level 1');
     const awarded = Number(winInfo.coinsText.replace('+', ''));
-    assert.ok(awarded >= 8 && awarded <= 16, dev.name + ': §14 Level 1 win payout must be 8-16 coins, got ' + awarded);
+    assert.ok(awarded >= 5 && awarded <= 9, dev.name + ': §14 Level 1 win payout must be 5-9 coins, got ' + awarded);
     assert.equal(winInfo.bonusAttr, awarded, dev.name + ': double button dataset.bonusCoins must equal winCoins');
     assert.ok(
       winInfo.doubleLabel.includes('+' + awarded + ' COINS'),
@@ -173,7 +173,7 @@ try {
     );
     await page.screenshot({ path: join(OUT_DIR, dev.name + '-b4-03-win-modal.png') });
 
-    // 6. Next Level -> Level 2 Clean No-Tip Board (§9) + Hint 60c / AD fallback check
+    // 6. Next Level -> Level 2 Clean No-Tip Board (§9) + Hint 80c / AD fallback check
     await page.click('#btn-next-level');
     await page.waitForTimeout(350);
     const l2Check = await page.evaluate(() => ({
@@ -188,7 +188,7 @@ try {
     assert.equal(l2Check.snapBadge, '100', dev.name + ': Snap Free badge must show 100 coins');
     await page.screenshot({ path: join(OUT_DIR, dev.name + '-b4-04-level2-clean.png') });
 
-    // Spend the 1 free Hint -> badge must switch to 'AD' (since coins ~41 < 60!)
+    // Spend the 1 free Hint -> badge must switch to 'AD' (since coins ~22 < 80!)
     await page.click('#btn-hint');
     await page.waitForTimeout(200);
     const hintAfterStock = await page.evaluate(() => ({
@@ -197,7 +197,7 @@ try {
       badge: document.getElementById('hint-badge').textContent.trim(),
     }));
     assert.equal(hintAfterStock.hints, 0, dev.name + ': Hint stock decremented to 0');
-    assert.equal(hintAfterStock.badge, 'AD', dev.name + ': Hint badge must switch to AD when hints=0 & coins<60');
+    assert.equal(hintAfterStock.badge, 'AD', dev.name + ': Hint badge must switch to AD when hints=0 & coins<80');
 
     // 7. Open Velvet & Brass Atelier Shop -> verify Tab 1 (COINS & PACKS) & Tab 2 (HOOP ATELIER)
     await page.click('#btn-hud-shop');
@@ -208,17 +208,18 @@ try {
     assert.ok(packsText.includes('350 Gold Coins'), dev.name + ': Coin Pouch 350 must show');
     assert.ok(packsText.includes('1,300 Gold Coins'), dev.name + ': Coin Chest 1,300 must show');
     assert.ok(packsText.includes('3,800 Gold Coins'), dev.name + ': Mega Vault 3,800 must show');
+    assert.ok(packsText.includes('+35 Free Gold Coins'), dev.name + ': Shop rewarded ad must show +35 Free Gold Coins');
     await page.screenshot({ path: join(OUT_DIR, dev.name + '-b4-05-shop-packs.png') });
 
-    // Switch to HOOP ATELIER tab -> verify 4 coin skins (300/600/1,200/2,500) + Starter Pack exclusive
+    // Switch to HOOP ATELIER tab -> verify 4 coin skins (400/900/1,800/3,000) + Starter Pack exclusive
     await page.click('#tab-shop-skins');
     await page.waitForTimeout(250);
     const skinsText = await page.textContent('#shop-list');
     assert.ok(skinsText.includes('Emerald Atelier'), dev.name + ': default Emerald Atelier skin must show');
-    assert.ok(skinsText.includes('300 COINS'), dev.name + ': 300 coin skin must show');
-    assert.ok(skinsText.includes('600 COINS'), dev.name + ': 600 coin skin must show');
-    assert.ok(skinsText.includes('1,200 COINS'), dev.name + ': 1,200 coin skin must show');
-    assert.ok(skinsText.includes('2,500 COINS'), dev.name + ': 2,500 coin skin must show');
+    assert.ok(skinsText.includes('400 COINS'), dev.name + ': 400 coin skin must show');
+    assert.ok(skinsText.includes('900 COINS'), dev.name + ': 900 coin skin must show');
+    assert.ok(skinsText.includes('1,800 COINS'), dev.name + ': 1,800 coin skin must show');
+    assert.ok(skinsText.includes('3,000 COINS'), dev.name + ': 3,000 coin skin must show');
     assert.ok(skinsText.includes('Aurora Prism'), dev.name + ': Starter Pack exclusive skin must show');
     await page.screenshot({ path: join(OUT_DIR, dev.name + '-b4-06-shop-atelier.png') });
 
@@ -234,14 +235,14 @@ try {
     assert.ok(afterStarter.unlockedThemes.includes('aurora_prism'), dev.name + ': Starter Pack must unlock aurora_prism');
     assert.equal(afterStarter.equippedTheme, 'aurora_prism', dev.name + ': Starter Pack equips aurora_prism');
 
-    // Buy 300-coin Royal Garnet skin & verify it equips cleanly
+    // Buy 400-coin Royal Garnet skin & verify it equips cleanly
     await page.click('#tab-shop-skins');
     await page.waitForTimeout(150);
     await page.click('button[data-theme-action="royal_garnet"]');
     await page.waitForTimeout(200);
     const afterSkin = await page.evaluate(() => window.__HOOP_TWIST__.getState().economy);
-    assert.equal(afterSkin.equippedTheme, 'royal_garnet', dev.name + ': Royal Garnet skin must equip after 300c purchase');
-    assert.equal(afterSkin.coins, afterStarter.coins - 300, dev.name + ': Royal Garnet must deduct 300 coins');
+    assert.equal(afterSkin.equippedTheme, 'royal_garnet', dev.name + ': Royal Garnet skin must equip after 400c purchase');
+    assert.equal(afterSkin.coins, afterStarter.coins - 400, dev.name + ': Royal Garnet must deduct 400 coins');
 
     // Restore Purchases + Close Shop
     await page.click('#btn-restore-purchases');
@@ -275,7 +276,7 @@ try {
     assert.equal(pageErrors.length, 0, dev.name + ' page errors: ' + pageErrors.join('; '));
     assert.equal(failedReqs.length, 0, dev.name + ' failed requests: ' + failedReqs.join('; '));
 
-    console.log('[PASS] ' + dev.name + ' (' + dev.viewport.width + 'x' + dev.viewport.height + ' @' + dev.dpr + 'x): Fraunces+Jakarta fonts, §14 economy, §9 once-ever floating tip (0px shift), Menu->Play resume, Win label match, 2-tab Velvet Atelier Shop, Starter Pack + 300c skin equip, ? Help, persistence — 0 errors!');
+    console.log('[PASS] ' + dev.name + ' (' + dev.viewport.width + 'x' + dev.viewport.height + ' @' + dev.dpr + 'x): Fraunces+Jakarta fonts, §14 economy, §9 once-ever floating tip (0px shift), Menu->Play resume, Win label match, 2-tab Velvet Atelier Shop, Starter Pack + 400c skin equip, ? Help, persistence — 0 errors!');
 
     // ---------------- 10. Build 5: §15 Zero Mid-Run Upsell / Auto-Pop Spam gate ----------------
     const ctx15 = await browser.newContext({
@@ -351,7 +352,7 @@ try {
     await p15.waitForTimeout(200);
     let m = await monet();
     assert.equal(m.eco.hints, 0, dev.name + ': stock Hint consumed');
-    assert.ok(m.eco.coins < 60, dev.name + ': coins must be < 60 for shortfall, got ' + m.eco.coins);
+    assert.ok(m.eco.coins < 80, dev.name + ': coins must be < 80 for shortfall, got ' + m.eco.coins);
     noMonet(m, 'after using stock Hint');
     // Play the hinted move so the active hint clears; the next Hint tap is a true empty tap
     await playMove();
@@ -372,7 +373,7 @@ try {
       close: document.getElementById('btn-hint-shortfall-close').textContent.trim(),
       card: document.querySelector('#hint-shortfall-modal .shortfall-card').getBoundingClientRect().toJSON(),
     }));
-    assert.ok(/^Need 60 coins \(you have \d+\)$/.test(sheetInfo.balance), dev.name + ': balance line, got ' + sheetInfo.balance);
+    assert.ok(/^Need 80 coins \(you have \d+\)$/.test(sheetInfo.balance), dev.name + ': balance line, got ' + sheetInfo.balance);
     assert.equal(sheetInfo.watch, 'WATCH AD FOR 1 FREE HINT', dev.name + ': watch button label');
     assert.equal(sheetInfo.buyDisabled, true, dev.name + ': coin buy button must be quietly disabled when unaffordable');
     assert.equal(sheetInfo.close, 'NOT NOW', dev.name + ': close button');
@@ -471,7 +472,7 @@ try {
     m = await monet();
     const newLevelSheet = m.shortfall;
     // On the new level, Hint may be stock 0 and coins maybe >= 60? After level 1 payout ~ +8..16 from ~30s
-    if (m.eco.hints === 0 && m.eco.coins < 60) {
+    if (m.eco.hints === 0 && m.eco.coins < 80) {
       assert.equal(newLevelSheet, true, dev.name + ': new run allows the sheet again on explicit tap');
       await p15.click('#btn-hint-shortfall-close');
     }
@@ -479,6 +480,58 @@ try {
     assert.equal(errs15.length, 0, dev.name + ' §15 console/page errors: ' + errs15.join('; '));
     assert.equal(failed15.length, 0, dev.name + ' §15 failed requests: ' + failed15.join('; '));
     console.log('[PASS] ' + dev.name + ' §15 Zero Mid-Run Upsell: 0 auto-popups (boot/idle/transition), empty Hint opens player sheet only, decline -> wiggle only, Snap Free unaffordable -> toast+wiggle, 0 Shop jumps — 0 errors');
+
+    // ---------------- 11. Build 6: No-Replay-Farming & §16 Interstitial Cadence gate ----------------
+    // First ensure Level 1 has par earned, then replay Level 1 -> must award +0 coins & hide double-coins button
+    await p15.evaluate(() => window.__HOOP_TWIST__.triggerWinPreview({ levelNum: 1, combo: 3 }));
+    await p15.waitForTimeout(550);
+    const coinsBeforeReplay = (await p15.evaluate(() => window.__HOOP_TWIST__.getState())).economy.coins;
+    await p15.evaluate(() => {
+      document.getElementById('win-modal').classList.add('hidden');
+      window.__HOOP_TWIST__.triggerWinPreview({ levelNum: 1, combo: 4 });
+    });
+    await p15.waitForTimeout(550);
+    const replayInfo = await p15.evaluate(() => ({
+      coinsText: document.getElementById('win-coins').textContent.trim(),
+      doubleHidden: document.getElementById('btn-double-coins').classList.contains('hidden'),
+      coinsAfter: window.__HOOP_TWIST__.getState().economy.coins,
+    }));
+    assert.equal(replayInfo.coinsText, '+0', dev.name + ': Replay of cleared Level 1 must show +0 coins');
+    assert.equal(replayInfo.doubleHidden, true, dev.name + ': Double-coins button must be hidden when replay awards +0');
+    assert.equal(replayInfo.coinsAfter, coinsBeforeReplay, dev.name + ': Replay must not add repeat win coins');
+
+    const cadence = await p15.evaluate(() => {
+      const { Ads } = window.__HOOP_TWIST__;
+      let t = 3_000_000;
+      Ads.setClock(() => t);
+      Ads.resetSessionForTest({ sessionCount: 1, totalCompletedRuns: 0, priorPlayMs: 0, nowMs: t });
+      const l1 = Ads.onLevelComplete(1, t + 10_000);
+      const l2 = Ads.onLevelComplete(2, t + 20_000);
+      const l3 = Ads.onLevelComplete(3, t + 30_000);
+      const early = Ads.onLevelComplete(4, t + 100_000);
+      const firstOk = Ads.onLevelComplete(5, t + 185_000);
+      if (firstOk) Ads.recordInterstitialShown(t + 185_000);
+      Ads.noteRewardWatched(t + 250_000);
+      Ads.onLevelComplete(6, t + 260_000);
+      Ads.onLevelComplete(7, t + 270_000);
+      const postRewardBlocked = Ads.onLevelComplete(8, t + 350_000);
+      const postRewardOk = Ads.onLevelComplete(9, t + 375_000);
+      Ads.setClock(null);
+      return {
+        l1, l2, l3, early, firstOk, postRewardBlocked, postRewardOk,
+        interstitial: Ads.admobIds.interstitial,
+        rewarded: Ads.admobIds.rewarded,
+        isTesting: Ads.admobIds.isTesting,
+      };
+    });
+    assert.equal(cadence.l1 || cadence.l2 || cadence.l3 || cadence.early, false, dev.name + ': §16 first-session grace must block early interstitials');
+    assert.equal(cadence.firstOk, true, dev.name + ': §16 interstitial fires after >=3 runs & >=180s');
+    assert.equal(cadence.postRewardBlocked, false, dev.name + ': §16 post-rewarded 120s cooldown must block');
+    assert.equal(cadence.postRewardOk, true, dev.name + ': §16 interstitial fires >=120s after rewarded ad');
+    assert.equal(cadence.interstitial, 'ca-app-pub-8642308061772821/1863300758');
+    assert.equal(cadence.rewarded, 'ca-app-pub-8642308061772821/6927925177');
+    assert.equal(cadence.isTesting, false);
+    console.log('[PASS] ' + dev.name + ' Build 6 §14/§16: replay clear +0 (double hidden), +35 shop ad, 80c hint, 400-3000 themes, §16 cadence & live AdMob IDs — 0 errors');
     await ctx15.close();
 
     await context.close();
