@@ -48,6 +48,8 @@ Configure under *App Store Connect → Monetization → In-App Purchases*:
 6. **Diagnostics → Performance Data:** App Functionality + Analytics, Linked = No, Tracking = No
 
 ## Support & Contact
+- **Support URL:** https://adelrio23.github.io/hoop-twist/
+- **Privacy Policy URL:** https://adelrio23.github.io/hoop-twist/privacy.html
 - **Support Contact:** `80riveronpc+RiverDevelopment@gmail.com`
 - **Screenshots:**
   - 6.9" iPhone (`1320×2868`) → Media Manager → iPhone with Dynamic Island (large display)
