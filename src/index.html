@@ -356,6 +356,27 @@
     </div>
   </div>
 
+  <!-- §15 Hint shortfall sheet: opens ONLY on an explicit empty-Hint tap -->
+  <div id="hint-shortfall-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Out of Hints">
+    <div class="modal-card shortfall-card">
+      <div class="shortfall-ico" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M12 3a6.5 6.5 0 00-4 11.6c.7.6 1.1 1.4 1.2 2.4h5.6c.1-1 .5-1.8 1.2-2.4A6.5 6.5 0 0012 3z" fill="#F7E2A0"/><rect x="9.3" y="18.2" width="5.4" height="2" rx="1" fill="#E3BA59"/><rect x="10.2" y="20.8" width="3.6" height="1.6" rx="0.8" fill="#B98626"/></svg>
+      </div>
+      <div class="modal-kicker">OUT OF HINTS</div>
+      <h2 class="modal-title shortfall-title">NEED A HINT?</h2>
+      <div id="hint-shortfall-balance" class="shortfall-balance">Need 60 coins (you have 30)</div>
+      <div class="modal-actions">
+        <button id="btn-hint-watch-ad" class="btn-brass-hero btn-full">
+          <span class="btn-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="3.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg></span>
+          <span>WATCH AD FOR 1 FREE HINT</span>
+        </button>
+        <button id="btn-hint-buy-coins" class="btn-emerald-outline" disabled>BUY HINT · 60 COINS</button>
+        <button id="btn-hint-shortfall-close" class="btn-shortfall-close">NOT NOW</button>
+      </div>
+      <div id="hint-shortfall-msg" class="shortfall-msg hidden" role="status"></div>
+    </div>
+  </div>
+
   <!-- Toast notification -->
   <div id="app-toast" class="app-toast hidden" role="status"></div>
 

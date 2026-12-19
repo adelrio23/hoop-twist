@@ -4,3 +4,4 @@ ios-app/ios/App/App/config.xml
 ios-app/ios/App/App/public/
 .DS_Store
 *.log
+qa-screenshots/

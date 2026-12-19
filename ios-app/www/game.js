@@ -320,6 +320,7 @@ function showHome() {
   comboToast.classList.add('hidden');
   cancelDrag();
   viewMode = 'home';
+  closeHintShortfall(false);
   winModal.classList.add('hidden');
   shopModal.classList.add('hidden');
   helpModal.classList.add('hidden');
@@ -364,6 +365,8 @@ function startLevel(levelNum, dailyKey = null) {
   maxCombo = 1;
   lastUnlinkAt = 0;
   hintMove = null;
+  hintShortfallDeclinedThisRun = false;
+  closeHintShortfall(false);
   flyingRings.length = 0;
   snapBursts.length = 0;
 
@@ -613,7 +616,7 @@ function hitTestRing(px, py) {
 }
 
 canvas.addEventListener('pointerdown', (e) => {
-  if (viewMode !== 'play' || !winModal.classList.contains('hidden') || !shopModal.classList.contains('hidden') || !helpModal.classList.contains('hidden')) return;
+  if (viewMode !== 'play' || !winModal.classList.contains('hidden') || !shopModal.classList.contains('hidden') || !helpModal.classList.contains('hidden') || isHintShortfallOpen()) return;
   const rect = canvas.getBoundingClientRect();
   const px = e.clientX - rect.left;
   const py = e.clientY - rect.top;
@@ -931,6 +934,106 @@ function closeHelp() {
   }
 }
 
+
+// ---------------- §15 Zero Mid-Run Upsell: player-controlled Hint shortfall sheet ----
+const hintShortfallModal = document.getElementById('hint-shortfall-modal');
+const hintShortfallBalance = document.getElementById('hint-shortfall-balance');
+const hintShortfallMsg = document.getElementById('hint-shortfall-msg');
+const btnHintWatchAd = document.getElementById('btn-hint-watch-ad');
+const btnHintBuyCoins = document.getElementById('btn-hint-buy-coins');
+const btnHintShortfallClose = document.getElementById('btn-hint-shortfall-close');
+let hintShortfallDeclinedThisRun = false;
+let hintShortfallAdBusy = false;
+
+function isHintShortfallOpen() {
+  return !!hintShortfallModal && !hintShortfallModal.classList.contains('hidden');
+}
+
+function softNo(btn) {
+  SFX.locked();
+  btn.classList.remove('badge-wiggle');
+  void btn.offsetWidth;
+  btn.classList.add('badge-wiggle');
+  setTimeout(() => btn.classList.remove('badge-wiggle'), 520);
+}
+
+function openHintShortfall() {
+  if (hintShortfallAdBusy) return;
+  SFX.tap();
+  cancelDrag();
+  const eco = getEconomyState();
+  hintShortfallBalance.textContent = 'Need ' + ECONOMY_COSTS.hintCoins + ' coins (you have ' + eco.coins + ')';
+  btnHintBuyCoins.textContent = 'BUY HINT · ' + ECONOMY_COSTS.hintCoins + ' COINS';
+  btnHintBuyCoins.disabled = eco.coins < ECONOMY_COSTS.hintCoins;
+  hintShortfallMsg.classList.add('hidden');
+  hintShortfallMsg.textContent = '';
+  btnHintWatchAd.disabled = false;
+  clearTimeout(toastTimer);
+  appToast.classList.add('hidden');
+  hintShortfallModal.classList.remove('hidden');
+}
+
+function closeHintShortfall(declined = true) {
+  if (!hintShortfallModal) return;
+  if (declined && isHintShortfallOpen()) hintShortfallDeclinedThisRun = true;
+  hintShortfallModal.classList.add('hidden');
+}
+
+function revealHint(prefix) {
+  const sol = solvePuzzle(currentLevel, activeMask, steps, { maxStates: 25000 });
+  if (sol.solvable && sol.moves.length > 0) {
+    hintMove = sol.moves[0];
+    SFX.hint();
+    showToast(prefix + 'Twist hoop ' + (sol.moves[0].delta > 0 ? 'clockwise' : 'counter-clockwise'), 2200);
+  }
+}
+
+btnHintWatchAd.addEventListener('click', async () => {
+  if (hintShortfallAdBusy || !currentLevel) return;
+  hintShortfallAdBusy = true;
+  btnHintWatchAd.disabled = true;
+  SFX.tap();
+  // Hide the sheet while the ad presents so it never covers the ad; restored below if the ad fails.
+  hintShortfallModal.classList.add('hidden');
+  let rewarded = false;
+  try {
+    rewarded = window.__HOOP_QA_REWARDED_FAIL__ ? false : await Ads.showRewarded('free-hint');
+  } catch {
+    rewarded = false;
+  }
+  hintShortfallAdBusy = false;
+  btnHintWatchAd.disabled = false;
+  if (!rewarded) {
+    // Ad failed/unavailable: stay on the sheet with a clean inline note. NEVER jump to the Shop.
+    hintShortfallModal.classList.remove('hidden');
+    hintShortfallMsg.textContent = 'Ad not ready right now';
+    hintShortfallMsg.classList.remove('hidden');
+    return;
+  }
+  closeHintShortfall(false);
+  revealHint('Free Hint! ');
+});
+
+btnHintBuyCoins.addEventListener('click', () => {
+  const spent = consumeHint();
+  if (!spent.ok) {
+    btnHintBuyCoins.disabled = true;
+    hintShortfallBalance.textContent = 'Need ' + ECONOMY_COSTS.hintCoins + ' coins (you have ' + getEconomyState().coins + ')';
+    return;
+  }
+  closeHintShortfall(false);
+  revealHint('');
+});
+
+btnHintShortfallClose.addEventListener('click', () => {
+  SFX.tap();
+  closeHintShortfall(true);
+});
+
+hintShortfallModal.addEventListener('click', (e) => {
+  if (e.target === hintShortfallModal) closeHintShortfall(true);
+});
+
 // ---------------- Button Wiring --------------------------------------------
 document.getElementById('btn-play').addEventListener('click', () => {
   SFX.tap();
@@ -1012,19 +1115,14 @@ btnHint.addEventListener('click', async () => {
   }
   const spent = consumeHint();
   if (!spent.ok) {
-    SFX.tap();
-    const rewarded = await Ads.showRewarded('free-hint');
-    if (!rewarded) {
-      showToast(`Need ${ECONOMY_COSTS.hintCoins} coins — opening Atelier`, 1800);
-      openShop();
+    // §15: never auto-fire a rewarded ad and never jump to the Shop from a booster tap.
+    // First empty tap this run opens a player-controlled shortfall sheet; after the player
+    // closes it, later taps in the same run only wiggle the badge (no nagging).
+    if (hintShortfallDeclinedThisRun) {
+      softNo(btnHint);
       return;
     }
-    const sol = solvePuzzle(currentLevel, activeMask, steps, { maxStates: 25000 });
-    if (sol.solvable && sol.moves.length > 0) {
-      hintMove = sol.moves[0];
-      SFX.hint();
-      showToast(`Free Hint! Twist hoop ${hintMove.delta > 0 ? 'clockwise' : 'counter-clockwise'}`, 2200);
-    }
+    openHintShortfall();
     return;
   }
   const sol = solvePuzzle(currentLevel, activeMask, steps, { maxStates: 25000 });
@@ -1039,8 +1137,9 @@ btnSnapFree.addEventListener('click', () => {
   if (!currentLevel || activeMask === 0) return;
   const spent = consumeSnapFree();
   if (!spent.ok) {
-    showToast(`Need ${ECONOMY_COSTS.snapFreeCoins} coins — opening Shop`, 1800);
-    openShop();
+    // §15: unaffordable Snap Free never opens the Shop or any modal — quiet wiggle + toast only.
+    softNo(btnSnapFree);
+    showToast(`Need ${ECONOMY_COSTS.snapFreeCoins} coins for Snap Free (you have ${getEconomyState().coins})`, 1800);
     return;
   }
   // Instantly unlink the first active ring (preferring a tangled/pinned one!)
@@ -1706,6 +1805,7 @@ window.__HOOP_TWIST__ = {
       progress: { ...progress },
       coachActive: !!coachMove,
       hintActive: !!hintMove,
+      hintShortfallDeclinedThisRun,
       canResume: canResumeCampaign(),
       steps: steps.slice(),
     };

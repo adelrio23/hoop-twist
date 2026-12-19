@@ -276,6 +276,211 @@ try {
     assert.equal(failedReqs.length, 0, dev.name + ' failed requests: ' + failedReqs.join('; '));
 
     console.log('[PASS] ' + dev.name + ' (' + dev.viewport.width + 'x' + dev.viewport.height + ' @' + dev.dpr + 'x): Fraunces+Jakarta fonts, §14 economy, §9 once-ever floating tip (0px shift), Menu->Play resume, Win label match, 2-tab Velvet Atelier Shop, Starter Pack + 300c skin equip, ? Help, persistence — 0 errors!');
+
+    // ---------------- 10. Build 5: §15 Zero Mid-Run Upsell / Auto-Pop Spam gate ----------------
+    const ctx15 = await browser.newContext({
+      viewport: dev.viewport,
+      deviceScaleFactor: dev.dpr,
+      hasTouch: true,
+      isMobile: dev.name.startsWith('iphone'),
+    });
+    const p15 = await ctx15.newPage();
+    const errs15 = [];
+    const failed15 = [];
+    p15.on('console', (msg) => { if (msg.type() === 'error') errs15.push(msg.text()); });
+    p15.on('pageerror', (err) => errs15.push('pageerror: ' + String(err)));
+    p15.on('requestfailed', (req) => failed15.push(req.url()));
+    // Count every rewarded/interstitial ad presentation (browser dev preview overlay)
+    await p15.addInitScript(() => {
+      window.__adShows = 0;
+      const start = () => new MutationObserver((muts) => {
+        for (const m of muts) for (const n of m.addedNodes) {
+          if (n.nodeType === 1 && n.classList && n.classList.contains('ad-preview-overlay')) window.__adShows++;
+        }
+      }).observe(document.documentElement, { childList: true, subtree: true });
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+    });
+
+    const monet = () => p15.evaluate(() => {
+      const vis = (id) => { const el = document.getElementById(id); return !!el && !el.classList.contains('hidden'); };
+      return {
+        win: vis('win-modal'),
+        shop: vis('shop-modal'),
+        help: vis('help-modal'),
+        shortfall: vis('hint-shortfall-modal'),
+        toast: vis('app-toast'),
+        toastText: document.getElementById('app-toast').textContent,
+        adOverlay: !!document.querySelector('.ad-preview-overlay'),
+        adShows: window.__adShows,
+        declined: window.__HOOP_TWIST__.getState().hintShortfallDeclinedThisRun,
+        eco: window.__HOOP_TWIST__.getState().economy,
+      };
+    });
+    const noMonet = (m, label) => {
+      assert.equal(m.win || m.shop || m.help || m.shortfall || m.adOverlay, false, dev.name + ': §15 ' + label + ' must show 0 monetization UI: ' + JSON.stringify(m));
+      assert.equal(m.adShows, 0, dev.name + ': §15 ' + label + ' must not auto-fire any ad');
+    };
+
+    await p15.goto(baseUrl, { waitUntil: 'networkidle' });
+    await p15.evaluate(async () => { await document.fonts.ready; });
+    await p15.waitForTimeout(2500); // boot + idle watch
+    noMonet(await monet(), 'cold boot idle');
+
+    await p15.click('#btn-play');
+    await p15.waitForTimeout(200);
+    await p15.evaluate(() => window.__HOOP_TWIST__.startLevel(12, null)); // deeper level with more moves
+    const playMove = async () => {
+      const mv = await p15.evaluate(() => window.__HOOP_TWIST__.getSolutionMoves()[0]);
+      if (!mv) return false;
+      await p15.evaluate((m) => window.__HOOP_TWIST__.commitStep(m.ringId, m.delta), mv);
+      return true;
+    };
+    // Play just Move 1 of Level 1 (board stays unsolved)
+    await p15.waitForTimeout(300);
+    await playMove();
+    await p15.waitForTimeout(150);
+    {
+      const st = await p15.evaluate(() => window.__HOOP_TWIST__.getState());
+      assert.ok(st.activeMask !== 0, dev.name + ': board must stay unsolved for mid-run idle check');
+    }
+    await p15.waitForTimeout(5000); // long idle mid-run with boosters untouched
+    noMonet(await monet(), 'idle mid-run');
+
+    // Spend the 1 starting Hint so the next Hint tap is an empty tap
+    await p15.click('#btn-hint');
+    await p15.waitForTimeout(200);
+    let m = await monet();
+    assert.equal(m.eco.hints, 0, dev.name + ': stock Hint consumed');
+    assert.ok(m.eco.coins < 60, dev.name + ': coins must be < 60 for shortfall, got ' + m.eco.coins);
+    noMonet(m, 'after using stock Hint');
+    // Play the hinted move so the active hint clears; the next Hint tap is a true empty tap
+    await playMove();
+    await p15.waitForTimeout(250);
+    assert.equal(await p15.evaluate(() => window.__HOOP_TWIST__.getState().hintActive), false, dev.name + ': hint clears after move');
+
+    // Empty Hint tap #1 -> player-controlled sheet, NO ad, NO shop
+    await p15.click('#btn-hint');
+    await p15.waitForTimeout(400);
+    m = await monet();
+    assert.equal(m.shortfall, true, dev.name + ': empty Hint tap must open the shortfall sheet');
+    assert.equal(m.shop, false, dev.name + ': empty Hint tap must NOT open Shop');
+    assert.equal(m.adShows, 0, dev.name + ': empty Hint tap must NOT fire a rewarded ad automatically');
+    const sheetInfo = await p15.evaluate(() => ({
+      balance: document.getElementById('hint-shortfall-balance').textContent.trim(),
+      watch: document.getElementById('btn-hint-watch-ad').textContent.replace(/\s+/g, ' ').trim(),
+      buyDisabled: document.getElementById('btn-hint-buy-coins').disabled,
+      close: document.getElementById('btn-hint-shortfall-close').textContent.trim(),
+      card: document.querySelector('#hint-shortfall-modal .shortfall-card').getBoundingClientRect().toJSON(),
+    }));
+    assert.ok(/^Need 60 coins \(you have \d+\)$/.test(sheetInfo.balance), dev.name + ': balance line, got ' + sheetInfo.balance);
+    assert.equal(sheetInfo.watch, 'WATCH AD FOR 1 FREE HINT', dev.name + ': watch button label');
+    assert.equal(sheetInfo.buyDisabled, true, dev.name + ': coin buy button must be quietly disabled when unaffordable');
+    assert.equal(sheetInfo.close, 'NOT NOW', dev.name + ': close button');
+    assert.ok(sheetInfo.card.left >= 0 && sheetInfo.card.right <= dev.viewport.width, dev.name + ': sheet fits viewport width');
+    await p15.screenshot({ path: join(OUT_DIR, dev.name + '-b5-01-hint-shortfall-sheet.png') });
+
+    // Ad failure inside the sheet (simulate rewarded unavailable) -> inline note, stay on sheet, NO Shop
+    await p15.evaluate(() => { window.__HOOP_QA_REWARDED_FAIL__ = true; });
+    await p15.click('#btn-hint-watch-ad');
+    await p15.waitForTimeout(350);
+    m = await monet();
+    const failMsg = await p15.evaluate(() => {
+      const el = document.getElementById('hint-shortfall-msg');
+      return { visible: !el.classList.contains('hidden'), text: el.textContent.trim() };
+    });
+    assert.equal(m.shortfall, true, dev.name + ': ad failure keeps the player on the sheet');
+    assert.equal(failMsg.visible && failMsg.text === 'Ad not ready right now', true, dev.name + ': ad failure shows inline "Ad not ready right now": ' + JSON.stringify(failMsg));
+    assert.equal(m.shop, false, dev.name + ': ad failure must NEVER jump to the Shop');
+    assert.equal(m.adShows, 0, dev.name + ': forced-fail ad must not present');
+    await p15.screenshot({ path: join(OUT_DIR, dev.name + '-b5-01b-hint-ad-not-ready.png') });
+
+    // Explicit Watch Ad success path -> hint granted, sheet closes
+    await p15.evaluate(() => { window.__HOOP_QA_REWARDED_FAIL__ = false; });
+    await p15.click('#btn-hint-watch-ad');
+    await p15.waitForSelector('.ad-preview-overlay', { timeout: 3000 });
+    await p15.waitForSelector('.ad-preview-btn:not([disabled])', { timeout: 5000 });
+    await p15.evaluate(() => document.querySelector('.ad-preview-btn').click());
+    await p15.waitForTimeout(350);
+    m = await monet();
+    assert.equal(m.adShows, 1, dev.name + ': exactly one ad, fired only by explicit Watch Ad tap');
+    assert.equal(m.shortfall, false, dev.name + ': successful explicit Watch Ad closes the sheet');
+    assert.equal(m.shop, false, dev.name + ': Watch Ad success must not open Shop');
+        assert.equal(await p15.evaluate(() => window.__HOOP_TWIST__.getState().hintActive), true, dev.name + ': explicit Watch Ad must grant the hint');
+
+    // Clear the shown hint by making a move, then empty tap again -> sheet
+    await playMove();
+    await p15.waitForTimeout(200);
+    await p15.click('#btn-hint');
+    await p15.waitForTimeout(350);
+    m = await monet();
+    assert.equal(m.shortfall, true, dev.name + ': empty Hint tap opens sheet again in same run before declining');
+
+    // Close / Not Now -> declined this run
+    await p15.click('#btn-hint-shortfall-close');
+    await p15.waitForTimeout(250);
+    m = await monet();
+    assert.equal(m.shortfall, false, dev.name + ': NOT NOW closes sheet');
+    assert.equal(m.declined, true, dev.name + ': closing sets declined-this-run');
+
+    // Empty Hint tap #2 -> only badge wiggle, NO sheet, NO ad, NO shop, NO toast
+    await p15.click('#btn-hint');
+    const wig = await p15.evaluate(() => document.getElementById('btn-hint').classList.contains('badge-wiggle'));
+    await p15.waitForTimeout(300);
+    m = await monet();
+    assert.equal(wig, true, dev.name + ': re-tap after decline must wiggle the Hint badge');
+    assert.equal(m.shortfall, false, dev.name + ': re-tap after decline must NOT reopen sheet');
+    assert.equal(m.shop, false, dev.name + ': re-tap after decline must NOT open Shop');
+    assert.equal(m.toast, false, dev.name + ': re-tap after decline must NOT show a selling toast');
+    await p15.click('#btn-hint');
+    await p15.waitForTimeout(250);
+    m = await monet();
+    assert.equal(m.shortfall || m.shop, false, dev.name + ': third re-tap still no sheet/shop');
+    assert.equal(m.adShows, 1, dev.name + ': only the one explicitly requested ad was shown');
+
+    // Unaffordable Snap Free -> no Shop, no modal, wiggle + toast
+    assert.ok(m.eco.snapFree === 0 && m.eco.coins < 100, dev.name + ': snap unaffordable precondition');
+    await p15.click('#btn-snapfree');
+    const snapWig = await p15.evaluate(() => document.getElementById('btn-snapfree').classList.contains('badge-wiggle'));
+    await p15.waitForTimeout(250);
+    m = await monet();
+    assert.equal(snapWig, true, dev.name + ': unaffordable Snap Free must wiggle badge');
+    assert.equal(m.shop || m.shortfall || m.help || m.win, false, dev.name + ': unaffordable Snap Free must NOT open Shop or any modal');
+    assert.equal(m.toast, true, dev.name + ': unaffordable Snap Free shows non-blocking toast');
+    assert.ok(m.toastText.startsWith('Need 100 coins for Snap Free'), dev.name + ': snap toast text, got ' + m.toastText);
+    await p15.screenshot({ path: join(OUT_DIR, dev.name + '-b5-02-snapfree-toast.png') });
+
+    // Finish level -> win modal (legit), next level -> declined flag resets for new run, no auto popups
+    let guard15 = 0;
+    while (guard15++ < 20) {
+      const st = await p15.evaluate(() => window.__HOOP_TWIST__.getState());
+      if (st.activeMask === 0) break;
+      await playMove();
+      await p15.waitForTimeout(100);
+    }
+    await p15.waitForTimeout(800);
+    m = await monet();
+    assert.equal(m.win, true, dev.name + ': win modal shows after clear');
+    assert.equal(m.shop || m.shortfall, false, dev.name + ': no upsell on win');
+    await p15.click('#btn-next-level');
+    await p15.waitForTimeout(2500);
+    m = await monet();
+    assert.equal(m.win || m.shop || m.shortfall || m.help, false, dev.name + ': no auto-popup on level transition');
+    assert.equal(m.declined, false, dev.name + ': new level resets declined-this-run');
+    await p15.click('#btn-hint');
+    await p15.waitForTimeout(300);
+    m = await monet();
+    const newLevelSheet = m.shortfall;
+    // On the new level, Hint may be stock 0 and coins maybe >= 60? After level 1 payout ~ +8..16 from ~30s
+    if (m.eco.hints === 0 && m.eco.coins < 60) {
+      assert.equal(newLevelSheet, true, dev.name + ': new run allows the sheet again on explicit tap');
+      await p15.click('#btn-hint-shortfall-close');
+    }
+
+    assert.equal(errs15.length, 0, dev.name + ' §15 console/page errors: ' + errs15.join('; '));
+    assert.equal(failed15.length, 0, dev.name + ' §15 failed requests: ' + failed15.join('; '));
+    console.log('[PASS] ' + dev.name + ' §15 Zero Mid-Run Upsell: 0 auto-popups (boot/idle/transition), empty Hint opens player sheet only, decline -> wiggle only, Snap Free unaffordable -> toast+wiggle, 0 Shop jumps — 0 errors');
+    await ctx15.close();
+
     await context.close();
   }
 } finally {
