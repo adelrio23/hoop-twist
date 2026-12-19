@@ -1,0 +1,197 @@
+# Codemagic: build the Hoop Twist iOS app (Capacitor shell in ios-app/) on macOS, sign it with the
+# App Store Connect API integration, and upload it straight to TestFlight. No Mac needed.
+#
+# Setup (once, in the Codemagic UI):
+#   1. Team integrations -> Developer Portal -> App Store Connect API key named exactly: Codemagic
+#      (already done for The Hub; shared by this account).
+#   2. Code signing identities -> iOS certificates -> Apple Distribution certificate "HubDist"
+#      (already generated for The Hub; shared by this team JNW9Q9HS8T).
+#   3. Add application from GitHub repo adelrio23/hoop-twist, branch main, configuration "codemagic.yaml",
+#      then start workflow "ios-testflight".
+#   The App Store provisioning profile is fetched (or created as "HoopTwistAppStore") during the build
+#   through the App Store Connect API, so no profile needs to be uploaded to Codemagic.
+#
+# Bundle ID: com.riverdevelopment.hooptwist. To change it, update BUNDLE_ID below, appId in
+# ios-app/capacitor.config.json, and PRODUCT_BUNDLE_IDENTIFIER in
+# ios-app/ios/App/App.xcodeproj/project.pbxproj.
+#
+# No triggering block on purpose: builds start only when started by hand in Codemagic.
+
+workflows:
+  ios-testflight:
+    name: Hoop Twist iOS TestFlight
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: Codemagic
+    environment:
+      ios_signing:
+        # Only the distribution certificate is referenced. The App Store profile is fetched or
+        # created by the "Fetch or create App Store provisioning profile" step below.
+        # Codemagic requires a provisioning profile reference here. "RiverDevelopment" is an
+        # existing App Store profile on this Codemagic team, listed only to pass validation.
+        # The signing step below deletes every downloaded profile and installs the App Store
+        # profile for BUNDLE_ID fetched from App Store Connect, so it is never used to sign.
+        provisioning_profiles:
+          - RiverDevelopment
+        certificates:
+          - HubDist
+      vars:
+        BUNDLE_ID: "com.riverdevelopment.hooptwist"
+        PROFILE_NAME: "HoopTwistAppStore"
+        XCODE_PROJECT: "ios-app/ios/App/App.xcodeproj"
+        XCODE_SCHEME: "App"
+      node: 20
+      xcode: latest
+    scripts:
+      - name: Install Node deps and sync web assets
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR/ios-app"
+          npm ci
+          APP_DIR="$CM_BUILD_DIR/ios-app/ios/App/App"
+          cp capacitor.config.json "$APP_DIR/capacitor.config.json"
+          rm -rf "$APP_DIR/public"
+          mkdir -p "$APP_DIR/public"
+          cp -R www/. "$APP_DIR/public/"
+          : > "$APP_DIR/public/cordova.js"
+          : > "$APP_DIR/public/cordova_plugins.js"
+          test -f "$APP_DIR/public/index.html"
+          test -f "$APP_DIR/public/game.js"
+          # config.xml is gitignored and normally written by cap sync; the Xcode project copies it
+          # into the app bundle, so recreate Capacitor's default when missing.
+          if [ ! -f "$APP_DIR/config.xml" ]; then
+            printf '%s\n' "<?xml version='1.0' encoding='utf-8'?>" \
+              '<widget version="1.0.0" xmlns="http://www.w3.org/ns/widgets" xmlns:cdv="http://cordova.apache.org/ns/1.0">' \
+              '  <access origin="*" />' \
+              '</widget>' > "$APP_DIR/config.xml"
+          fi
+          # Make sure every Swift package manifest uses the single git Capacitor package
+          # (npm postinstall already does this; rerun in case it was skipped).
+          node scripts/fix-spm.mjs
+          # Shared App scheme (also committed; regenerate if missing).
+          SCHEME_DIR="$CM_BUILD_DIR/$XCODE_PROJECT/xcshareddata/xcschemes"
+          if [ ! -f "$SCHEME_DIR/$XCODE_SCHEME.xcscheme" ]; then
+            mkdir -p "$SCHEME_DIR"
+            cat > "$SCHEME_DIR/$XCODE_SCHEME.xcscheme" <<'SCHEME'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <Scheme LastUpgradeVersion = "0920" version = "1.3">
+             <BuildAction parallelizeBuildables = "YES" buildImplicitDependencies = "YES">
+                <BuildActionEntries>
+                   <BuildActionEntry buildForTesting = "YES" buildForRunning = "YES" buildForProfiling = "YES" buildForArchiving = "YES" buildForAnalyzing = "YES">
+                      <BuildableReference BuildableIdentifier = "primary" BlueprintIdentifier = "504EC3031FED79650016851F" BuildableName = "App.app" BlueprintName = "App" ReferencedContainer = "container:App.xcodeproj"/>
+                   </BuildActionEntry>
+                </BuildActionEntries>
+             </BuildAction>
+             <ArchiveAction buildConfiguration = "Release" revealArchiveInOrganizer = "YES"/>
+          </Scheme>
+          SCHEME
+          fi
+          xcodebuild -project "$CM_BUILD_DIR/$XCODE_PROJECT" -list
+
+      - name: Auto-increment build number from TestFlight
+        script: |
+          set -euo pipefail
+          # Look up the app's Apple ID from its bundle ID; fall back to Codemagic's build counter if not found.
+          APP_APPLE_ID=$( (app-store-connect apps list --bundle-id-identifier "$BUNDLE_ID" --strict-match-identifier --json 2>/dev/null || echo '[]') \
+            | python3 -c 'import json,sys; apps=json.load(sys.stdin); apps=apps.get("data", apps) if isinstance(apps, dict) else apps; print(apps[0]["id"] if apps else "")' )
+          if [ -n "$APP_APPLE_ID" ]; then
+            echo "App Store Connect Apple ID: $APP_APPLE_ID"
+            LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_APPLE_ID" --all-versions 2>/dev/null || echo 0)
+            LATEST=$(printf '%s' "$LATEST" | tr -d '[:space:]')
+            case "$LATEST" in ''|*[!0-9]*) LATEST=0 ;; esac
+            NEXT=$((LATEST + 1))
+          else
+            echo "No App Store Connect app matched $BUNDLE_ID via apps list; available apps:"
+            app-store-connect apps list || true
+            NEXT="${PROJECT_BUILD_NUMBER:-1}"
+            LATEST=$((NEXT - 1))
+          fi
+          echo "Latest TestFlight build number: $LATEST -> new build number: $NEXT"
+          cd "$CM_BUILD_DIR/$(dirname "$XCODE_PROJECT")"
+          # agvtool needs VERSIONING_SYSTEM = apple-generic, which this project does not set,
+          # so fall back to writing CURRENT_PROJECT_VERSION directly.
+          if ! agvtool new-version -all "$NEXT"; then
+            echo "agvtool could not set the build number; updating CURRENT_PROJECT_VERSION directly"
+            sed -i '' -E "s/CURRENT_PROJECT_VERSION = [^;]+;/CURRENT_PROJECT_VERSION = $NEXT;/g" "$CM_BUILD_DIR/$XCODE_PROJECT/project.pbxproj"
+          fi
+          PBX="$CM_BUILD_DIR/$XCODE_PROJECT/project.pbxproj"
+          COUNT=$(grep -c "CURRENT_PROJECT_VERSION = $NEXT;" "$PBX" || true)
+          if [ "$COUNT" -lt 2 ]; then
+            echo "CURRENT_PROJECT_VERSION is not $NEXT in Debug + Release; writing it directly"
+            sed -i '' -E "s/CURRENT_PROJECT_VERSION = [^;]+;/CURRENT_PROJECT_VERSION = $NEXT;/g" "$PBX"
+          fi
+          grep -n "CURRENT_PROJECT_VERSION" "$PBX"
+          COUNT=$(grep -c "CURRENT_PROJECT_VERSION = $NEXT;" "$PBX" || true)
+          if [ "$COUNT" -lt 2 ]; then
+            echo "Failed to set CURRENT_PROJECT_VERSION to $NEXT" >&2
+            exit 1
+          fi
+
+      - name: Fetch or create App Store provisioning profile and apply signing
+        script: |
+          set -euo pipefail
+          PROF_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$PROF_DIR"
+          rm -f "$PROF_DIR"/*.mobileprovision
+          BUNDLE_API_ID=$( (app-store-connect bundle-ids list --bundle-id-identifier "$BUNDLE_ID" --strict-match-identifier --json 2>/dev/null || echo '[]') \
+            | python3 -c 'import json,sys; raw=sys.stdin.read().strip() or "[]"; d=json.loads(raw); d=d.get("data",d) if isinstance(d,dict) else d; print(d[0]["id"] if d else "")' )
+          if [ -z "$BUNDLE_API_ID" ]; then
+            echo "Bundle ID $BUNDLE_ID not found in Apple Developer Portal; available bundle IDs:" >&2
+            app-store-connect bundle-ids list || true
+            exit 1
+          fi
+          CERT_ID=$( (app-store-connect certificates list --type DISTRIBUTION --json 2>/dev/null || echo '[]') \
+            | python3 -c 'import json,sys; raw=sys.stdin.read().strip() or "[]"; d=json.loads(raw); d=d.get("data",d) if isinstance(d,dict) else d; print(d[0]["id"] if d else "")' )
+          if [ -z "$CERT_ID" ]; then
+            CERT_ID=$( (app-store-connect certificates list --type IOS_DISTRIBUTION --json 2>/dev/null || echo '[]') \
+              | python3 -c 'import json,sys; raw=sys.stdin.read().strip() or "[]"; d=json.loads(raw); d=d.get("data",d) if isinstance(d,dict) else d; print(d[0]["id"] if d else "")' )
+          fi
+          if [ -z "$CERT_ID" ]; then
+            echo "No Apple Distribution certificate found in Apple Developer Portal" >&2
+            exit 1
+          fi
+          echo "Using Bundle API ID: $BUNDLE_API_ID, Distribution Cert ID: $CERT_ID"
+          app-store-connect profiles list --type IOS_APP_STORE --state ACTIVE --profiles-dir "$PROF_DIR" --save || true
+          MATCHED=""
+          for f in "$PROF_DIR"/*.mobileprovision; do
+            [ -f "$f" ] || continue
+            if security cms -D -i "$f" 2>/dev/null | grep -q "<string>[^<]*\.$BUNDLE_ID</string>"; then
+              MATCHED="$f"
+              break
+            fi
+          done
+          if [ -z "$MATCHED" ]; then
+            echo "Creating App Store provisioning profile HoopTwistAppStore for $BUNDLE_ID"
+            app-store-connect profiles create "$BUNDLE_API_ID" \
+              --certificate-ids "$CERT_ID" \
+              --type IOS_APP_STORE \
+              --name "$PROFILE_NAME" \
+              --profiles-dir "$PROF_DIR" \
+              --save
+          fi
+          ls -la "$PROF_DIR"
+          xcode-project use-profiles --project "$CM_BUILD_DIR/$XCODE_PROJECT"
+
+      - name: Build signed IPA
+        script: |
+          set -o pipefail
+          if ! xcode-project build-ipa \
+            --project "$CM_BUILD_DIR/$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME"; then
+            echo "=== Xcode build errors ==="
+            grep -n -E "(error:|Provisioning profile|Code Signing|doesn't match|fatal error)" /tmp/xcodebuild_logs/*.log | tail -n 80 || true
+            echo "=== Last 60 lines of xcodebuild log ==="
+            tail -n 60 /tmp/xcodebuild_logs/*.log || true
+            exit 1
+          fi
+
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+        submit_to_app_store: false

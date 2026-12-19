@@ -1,0 +1,12 @@
+{
+  "name": "hoop-twist",
+  "version": "1.0.0",
+  "description": "Hoop Twist — Tactile ring-untangling physics puzzle with stretchy partner bands for iOS",
+  "type": "module",
+  "scripts": {
+    "test": "node test/puzzle.test.mjs",
+    "sync:web": "node ios-app/scripts/sync-web.mjs",
+    "serve": "python3 -m http.server 8766 --directory src"
+  },
+  "private": true
+}

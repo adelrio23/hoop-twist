@@ -1,0 +1,26 @@
+{
+  "name": "hoop-twist-ios",
+  "version": "1.0.0",
+  "description": "Hoop Twist iOS Capacitor 9 shell",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "sync:web": "node scripts/sync-web.mjs",
+    "sync": "npm run sync:web && cap sync ios && node scripts/fix-spm.mjs",
+    "postinstall": "node scripts/fix-spm.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "private": true,
+  "dependencies": {
+    "@capacitor-community/admob": "^9.1.0",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/haptics": "^9.0.0",
+    "@capacitor/ios": "^9.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.0"
+  }
+}

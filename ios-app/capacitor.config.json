@@ -1,0 +1,15 @@
+{
+  "appId": "com.riverdevelopment.hooptwist",
+  "appName": "Hoop Twist",
+  "webDir": "www",
+  "backgroundColor": "#0B0820",
+  "loggingBehavior": "none",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0B0820",
+    "allowsLinkPreview": false,
+    "scrollEnabled": false,
+    "preferredContentMode": "mobile",
+    "webContentsDebuggingEnabled": false
+  }
+}
