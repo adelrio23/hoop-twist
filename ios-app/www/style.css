@@ -926,3 +926,118 @@ html, body {
     font-size: 12px;
   }
 }
+
+/* ==================== HELP BUTTONS & HOW TO PLAY MODAL ==================== */
+.home-top-right,
+.hud-left-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hud-tip-bar.coach-pulse {
+  border-color: rgba(60, 244, 255, 0.72);
+  box-shadow: 0 0 18px rgba(60, 244, 255, 0.28), 0 6px 18px rgba(0, 0, 0, 0.35);
+  animation: coachTipBreath 1.8s ease-in-out infinite;
+}
+
+@keyframes coachTipBreath {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.025); }
+}
+
+.help-card {
+  max-width: 450px;
+  text-align: left;
+  padding: 20px 20px 18px;
+}
+
+.help-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 6px 0 18px;
+}
+
+.help-rule-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: rgba(11, 8, 32, 0.72);
+  border: 1.5px solid rgba(154, 134, 255, 0.26);
+}
+
+.help-rule-ico {
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(42, 32, 96, 0.9), rgba(18, 13, 46, 0.95));
+  border: 1px solid rgba(154, 134, 255, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.help-rule-ico svg {
+  width: 38px;
+  height: 38px;
+}
+
+.help-rule-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #FFFFFF;
+  margin-bottom: 2px;
+}
+
+.help-rule-desc {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: #C4BCEB;
+}
+
+/* Keep iPhone 6.9" / narrow HUD center pill razor-crisp on 1 single line */
+.hud-meta-row {
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  #game-hud {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .hud-top,
+  .hud-left-group,
+  .hud-right-group {
+    gap: 5px;
+  }
+  #game-hud .icon-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 13px;
+  }
+  #game-hud .icon-btn svg {
+    width: 20px;
+    height: 20px;
+  }
+  .pill-badge.compact {
+    padding: 5px 9px 5px 5px;
+    font-size: 13.5px;
+    gap: 5px;
+  }
+  .hud-center-pill {
+    padding: 6px 8px;
+    border-radius: 15px;
+  }
+  .hud-level-txt {
+    font-size: 14.5px;
+  }
+  .hud-meta-row {
+    font-size: 10.5px;
+    gap: 4px;
+  }
+}

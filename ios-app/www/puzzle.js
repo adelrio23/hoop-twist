@@ -531,11 +531,17 @@ export function generateLevel(levelNum, opts = {}) {
     const rawCircles = makeLayout(spec.layout, rng);
     const n = rawCircles.length;
 
-    // Shuffle palette indices deterministically
+    // Shuffle palette indices deterministically (Level 1 uses iconic high-contrast Coral + Cyan)
     const palIdx = HOOP_PALETTES.map((_, i) => i);
-    for (let i = palIdx.length - 1; i > 0; i--) {
-      const j = Math.floor(rng() * (i + 1));
-      [palIdx[i], palIdx[j]] = [palIdx[j], palIdx[i]];
+    if (!isDaily && levelNum === 1) {
+      // Coral (#FF4F7B) + Cyan (#19D3FF) pop sharply off each other and the deep indigo pedestal
+      palIdx[0] = 0;
+      palIdx[1] = 1;
+    } else {
+      for (let i = palIdx.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [palIdx[i], palIdx[j]] = [palIdx[j], palIdx[i]];
+      }
     }
 
     const gapHalf = ((spec.gapDeg * Math.PI) / 180) / 2;

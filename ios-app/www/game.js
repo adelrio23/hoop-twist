@@ -14,6 +14,7 @@ import {
   solvePuzzle,
   getTodayKey,
   normAngle,
+  isAngleInGap,
 } from './puzzle.js';
 import { SFX } from './audio.js';
 import { Ads } from './ads.js';
@@ -36,10 +37,10 @@ const PROG_KEY = 'hooptwist_progress_v1';
 function loadProgress() {
   try {
     const raw = localStorage.getItem(PROG_KEY);
-    if (!raw) return { level: 1, dailyStreak: 0, lastDailyDate: null, bestCombos: {} };
-    return { level: 1, dailyStreak: 0, lastDailyDate: null, bestCombos: {}, ...JSON.parse(raw) };
+    if (!raw) return { level: 1, dailyStreak: 0, lastDailyDate: null, bestCombos: {}, tutorialSeen: false };
+    return { level: 1, dailyStreak: 0, lastDailyDate: null, bestCombos: {}, tutorialSeen: false, ...JSON.parse(raw) };
   } catch {
-    return { level: 1, dailyStreak: 0, lastDailyDate: null, bestCombos: {} };
+    return { level: 1, dailyStreak: 0, lastDailyDate: null, bestCombos: {}, tutorialSeen: false };
   }
 }
 
@@ -56,6 +57,7 @@ const homeScreen = document.getElementById('home-screen');
 const gameHud = document.getElementById('game-hud');
 const winModal = document.getElementById('win-modal');
 const shopModal = document.getElementById('shop-modal');
+const helpModal = document.getElementById('help-modal');
 const appToast = document.getElementById('app-toast');
 
 const homeCoinCount = document.getElementById('home-coin-count');
@@ -109,6 +111,10 @@ let comboCount = 0;
 let maxCombo = 1;
 let lastUnlinkAt = 0;
 let hintMove = null;
+let coachMove = null;
+let idleNudgeMove = null;
+let lastInteractionAt = performance.now();
+let winModalTimer = null;
 let lastWinCoins = 0;
 let doubleClaimed = false;
 
@@ -206,8 +212,14 @@ function updateSoundIcons() {
   document.querySelectorAll('.svg-sound-off').forEach((el) => el.classList.toggle('hidden', !m));
 }
 
+function canResumeCampaign() {
+  return !!(currentLevel && !isDailyMode && activeMask !== 0 && movesCount > 0 && currentLevel.levelNum === progress.level);
+}
+
 function updateHomeUI() {
-  btnPlayLabel.textContent = `PLAY LEVEL ${progress.level}`;
+  btnPlayLabel.textContent = canResumeCampaign()
+    ? `RESUME LEVEL ${progress.level}`
+    : `PLAY LEVEL ${progress.level}`;
   const today = getTodayKey();
   const doneToday = progress.lastDailyDate === today;
   homeDailySub.textContent = doneToday
@@ -231,11 +243,30 @@ function updateHudUI() {
   hudRingsLeft.textContent = left === 1 ? '1 Hoop' : `${left} Hoops`;
   btnUndo.disabled = history.length === 0;
 
-  // Dynamic mechanic tip banner
+  // Dynamic mechanic & early-player onboarding tip banner (KB §8-§9)
+  hudTipBar.classList.remove('coach-pulse');
   const activeBands = currentLevel.bands.filter(
     (b) => (activeMask & (1 << b.a)) && (activeMask & (1 << b.b))
   );
-  if (activeBands.length > 0) {
+  const hasActivePinned = currentLevel.rings.some(
+    (r, idx) => r.pinned && (activeMask & (1 << idx))
+  );
+
+  if (coachMove && !isDailyMode && currentLevel.levelNum === 1) {
+    hudTipBar.classList.remove('hidden');
+    hudTipBar.classList.add('coach-pulse');
+    hudTipDot.style.background = '#3CF4FF';
+    hudTipDot.style.boxShadow = '0 0 10px #3CF4FF';
+    hudTipText.textContent = movesCount === 0
+      ? 'Tap or drag the glowing hoop to twist'
+      : 'Align its open gap with the sparks!';
+  } else if (idleNudgeMove && !isDailyMode && currentLevel.levelNum <= 3) {
+    hudTipBar.classList.remove('hidden');
+    hudTipBar.classList.add('coach-pulse');
+    hudTipDot.style.background = '#FFC738';
+    hudTipDot.style.boxShadow = '0 0 10px #FFC738';
+    hudTipText.textContent = 'Try twisting the glowing hoop!';
+  } else if (activeBands.length > 0) {
     const hasCounter = activeBands.some((b) => b.dir === -1);
     const hasSync = activeBands.some((b) => b.dir === 1);
     hudTipBar.classList.remove('hidden');
@@ -252,28 +283,89 @@ function updateHudUI() {
       hudTipDot.style.boxShadow = '0 0 10px #FFC738';
       hudTipText.textContent = 'Linked Bands active: Cyan = Sync, Magenta = Reverse';
     }
-  } else if (currentLevel.levelNum === 1) {
+  } else if (hasActivePinned) {
+    hudTipBar.classList.remove('hidden');
+    hudTipDot.style.background = '#DCE4F5';
+    hudTipDot.style.boxShadow = '0 0 10px #DCE4F5';
+    hudTipText.textContent = 'Bolted hoop is locked — untangle neighbors first';
+  } else if (!isDailyMode && currentLevel.levelNum === 1) {
     hudTipBar.classList.remove('hidden');
     hudTipDot.style.background = '#2EE89E';
     hudTipDot.style.boxShadow = '0 0 10px #2EE89E';
-    hudTipText.textContent = 'Drag or tap a hoop to align its gap & pop it free';
+    hudTipText.textContent = 'Tap or drag a hoop to clear the sparks';
+  } else if (!isDailyMode && currentLevel.levelNum === 2) {
+    hudTipBar.classList.remove('hidden');
+    hudTipDot.style.background = '#2EE89E';
+    hudTipDot.style.boxShadow = '0 0 10px #2EE89E';
+    hudTipText.textContent = 'Clear every crossing spark on a hoop to pop it free';
+  } else if (!isDailyMode && currentLevel.levelNum === 3) {
+    hudTipBar.classList.remove('hidden');
+    hudTipDot.style.background = '#FFC738';
+    hudTipDot.style.boxShadow = '0 0 10px #FFC738';
+    hudTipText.textContent = 'Pop hoops back-to-back for Combo bonus coins';
   } else {
     hudTipBar.classList.add('hidden');
   }
 }
 
 // ---------------- Level Loading & State Transitions ------------------------
+function cancelDrag() {
+  if (dragState) {
+    try { canvas.releasePointerCapture(dragState.pointerId); } catch {}
+    dragState = null;
+  }
+}
+
+function refreshCoachMove() {
+  coachMove = null;
+  if (!currentLevel || isDailyMode || currentLevel.levelNum !== 1 || progress.tutorialSeen) return;
+  if (activeMask === 0 || movesCount >= 2) return;
+  const sol = solvePuzzle(currentLevel, activeMask, steps, { maxStates: 6000 });
+  if (sol.solvable && sol.moves.length > 0) {
+    coachMove = sol.moves[0];
+  }
+}
+
 function showHome() {
+  clearTimeout(winModalTimer);
+  winModalTimer = null;
+  clearTimeout(comboTimer);
+  comboToast.classList.add('hidden');
+  cancelDrag();
   viewMode = 'home';
   winModal.classList.add('hidden');
   shopModal.classList.add('hidden');
+  helpModal.classList.add('hidden');
   homeScreen.classList.add('active');
   gameHud.classList.remove('active');
   updateHomeUI();
   resize();
 }
 
+function resumeLevel() {
+  if (!currentLevel) return startLevel(progress.level, null);
+  clearTimeout(winModalTimer);
+  winModalTimer = null;
+  cancelDrag();
+  viewMode = 'play';
+  lastInteractionAt = performance.now();
+  idleNudgeMove = null;
+  winModal.classList.add('hidden');
+  shopModal.classList.add('hidden');
+  helpModal.classList.add('hidden');
+  homeScreen.classList.remove('active');
+  gameHud.classList.add('active');
+  visualAngles = steps.map((s) => s * STEP_RAD);
+  resize();
+  updateHudUI();
+}
+
 function startLevel(levelNum, dailyKey = null) {
+  clearTimeout(winModalTimer);
+  winModalTimer = null;
+  clearTimeout(comboTimer);
+  comboToast.classList.add('hidden');
+  cancelDrag();
   viewMode = 'play';
   isDailyMode = !!dailyKey;
   currentLevel = generateLevel(levelNum, dailyKey ? { dailyKey } : {});
@@ -287,11 +379,16 @@ function startLevel(levelNum, dailyKey = null) {
   maxCombo = 1;
   lastUnlinkAt = 0;
   hintMove = null;
+  idleNudgeMove = null;
+  lastInteractionAt = performance.now();
   flyingRings.length = 0;
   snapBursts.length = 0;
 
+  refreshCoachMove();
+
   winModal.classList.add('hidden');
   shopModal.classList.add('hidden');
+  helpModal.classList.add('hidden');
   homeScreen.classList.remove('active');
   gameHud.classList.add('active');
   resize();
@@ -428,6 +525,10 @@ function handleWin() {
     winTitle.textContent = 'DAILY CLEARED!';
     btnNextLevel.textContent = 'PLAY CAMPAIGN';
   } else {
+    if (currentLevel.levelNum === 1 && !progress.tutorialSeen) {
+      progress.tutorialSeen = true;
+      saveProgress();
+    }
     if (currentLevel.levelNum >= progress.level) {
       progress.level = currentLevel.levelNum + 1;
       saveProgress();
@@ -443,8 +544,11 @@ function handleWin() {
   btnDoubleLabel.textContent = `WATCH AD FOR +${lastWinCoins} BONUS COINS`;
   btnDoubleCoins.classList.remove('hidden');
 
-  setTimeout(() => {
-    winModal.classList.remove('hidden');
+  clearTimeout(winModalTimer);
+  winModalTimer = setTimeout(() => {
+    if (viewMode === 'play' && activeMask === 0) {
+      winModal.classList.remove('hidden');
+    }
   }, 460);
 }
 
@@ -473,6 +577,8 @@ function commitStep(ringId, delta, recordUndo = true) {
   steps = nextSteps;
   movesCount++;
   hintMove = null;
+  idleNudgeMove = null;
+  lastInteractionAt = performance.now();
 
   // Check if ring has an active band partner for SFX/stretch energy
   const hasActiveBand = currentLevel.bands.some(
@@ -487,8 +593,11 @@ function commitStep(ringId, delta, recordUndo = true) {
     triggerUnlinkWaves(prevMask, casc.waves);
   }
 
+  refreshCoachMove();
   updateHudUI();
   if (activeMask === 0) {
+    coachMove = null;
+    idleNudgeMove = null;
     handleWin();
   }
   return true;
@@ -518,7 +627,8 @@ function hitTestRing(px, py) {
 }
 
 canvas.addEventListener('pointerdown', (e) => {
-  if (viewMode !== 'play' || !winModal.classList.contains('hidden') || !shopModal.classList.contains('hidden')) return;
+  if (viewMode !== 'play' || !winModal.classList.contains('hidden') || !shopModal.classList.contains('hidden') || !helpModal.classList.contains('hidden')) return;
+  lastInteractionAt = performance.now();
   const rect = canvas.getBoundingClientRect();
   const px = e.clientX - rect.left;
   const py = e.clientY - rect.top;
@@ -609,6 +719,8 @@ function endDrag(e) {
 }
 canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
+window.addEventListener('blur', cancelDrag);
+document.addEventListener('visibilitychange', () => { if (document.hidden) cancelDrag(); });
 
 // ---------------- Shop UI & StoreKit 2 Wiring ------------------------------
 function showShopStatus(msg) {
@@ -684,6 +796,7 @@ function renderShopItems() {
 
 function openShop() {
   SFX.tap();
+  cancelDrag();
   shopStatus.classList.add('hidden');
   renderShopItems();
   shopModal.classList.remove('hidden');
@@ -692,13 +805,42 @@ function openShop() {
 function closeShop() {
   SFX.tap();
   shopModal.classList.add('hidden');
+  lastInteractionAt = performance.now();
+  // Guard terminal state (Dec 19 Lesson): never strand player on cleared board with no UI
+  if (viewMode === 'play' && activeMask === 0 && winModal.classList.contains('hidden')) {
+    winModal.classList.remove('hidden');
+  }
+}
+
+function openHelp() {
+  SFX.tap();
+  cancelDrag();
+  helpModal.classList.remove('hidden');
+}
+
+function closeHelp() {
+  SFX.tap();
+  helpModal.classList.add('hidden');
+  lastInteractionAt = performance.now();
+  if (viewMode === 'play' && activeMask === 0 && winModal.classList.contains('hidden')) {
+    winModal.classList.remove('hidden');
+  }
 }
 
 // ---------------- Button Wiring --------------------------------------------
 document.getElementById('btn-play').addEventListener('click', () => {
   SFX.tap();
-  startLevel(progress.level, null);
+  if (canResumeCampaign()) {
+    resumeLevel();
+  } else {
+    startLevel(progress.level, null);
+  }
 });
+
+document.getElementById('home-help-btn').addEventListener('click', openHelp);
+document.getElementById('hud-help-btn').addEventListener('click', openHelp);
+document.getElementById('btn-help-close').addEventListener('click', closeHelp);
+document.getElementById('btn-help-close-x').addEventListener('click', closeHelp);
 
 document.getElementById('btn-daily').addEventListener('click', () => {
   SFX.tap();
@@ -756,6 +898,11 @@ btnReset.addEventListener('click', () => {
 
 btnHint.addEventListener('click', () => {
   if (!currentLevel || activeMask === 0) return;
+  if (hintMove && (activeMask & (1 << hintMove.ringId))) {
+    SFX.hint();
+    showToast(`Twist highlighted hoop ${hintMove.delta > 0 ? 'clockwise' : 'counter-clockwise'}`, 2000);
+    return;
+  }
   const spent = consumeHint();
   if (!spent.ok) {
     showToast(`Need ${ECONOMY_COSTS.hintCoins} coins — opening Shop`, 1800);
@@ -883,11 +1030,11 @@ function drawStudioPedestal(cx, cy, rad) {
   ctx.arc(cx, cy + 16, rad * 1.18, 0, TAU);
   ctx.fill();
 
-  // Sculpted obsidian-violet disc pedestal
-  const disc = ctx.createRadialGradient(cx - rad * 0.25, cy - rad * 0.3, rad * 0.1, cx, cy, rad);
-  disc.addColorStop(0, '#281F63');
-  disc.addColorStop(0.68, '#17113F');
-  disc.addColorStop(1, '#0F0A2C');
+  // Sculpted deep obsidian-indigo disc pedestal (high figure-ground contrast for glossy hoops)
+  const disc = ctx.createRadialGradient(cx - rad * 0.22, cy - rad * 0.28, rad * 0.08, cx, cy, rad);
+  disc.addColorStop(0, '#1D154B');
+  disc.addColorStop(0.62, '#110C30');
+  disc.addColorStop(1, '#08051C');
   ctx.fillStyle = disc;
   ctx.beginPath();
   ctx.arc(cx, cy, rad, 0, TAU);
@@ -1149,6 +1296,24 @@ function drawStretchyBand(ax, ay, bx, by, dir, t) {
   ctx.restore();
 }
 
+function drawBlockedCrossingSpark(x, y, t) {
+  const pulse = 0.72 + 0.28 * Math.sin(t * 6.5);
+  ctx.save();
+  ctx.globalAlpha = 0.88 * pulse;
+  ctx.shadowColor = '#FFB84D';
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = '#FFE8A3';
+  ctx.beginPath();
+  ctx.arc(x, y, 4.2, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 168, 52, 0.95)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(x, y, 7.2 + pulse * 1.6, 0, TAU);
+  ctx.stroke();
+  ctx.restore();
+}
+
 function drawHintArc(cx, cy, radius, delta, t) {
   const pulse = 0.72 + 0.28 * Math.sin(t * 7);
   const start = -Math.PI * 0.55;
@@ -1285,6 +1450,29 @@ function tick(now) {
       ctx.restore();
     }
 
+    // Smart Idle Nudge on Levels 1-3 after 4.5s of hesitation (KB §9)
+    if (
+      !isDailyMode &&
+      currentLevel.levelNum <= 3 &&
+      activeMask !== 0 &&
+      !hintMove &&
+      !coachMove &&
+      !idleNudgeMove &&
+      !dragState &&
+      winModal.classList.contains('hidden') &&
+      shopModal.classList.contains('hidden') &&
+      helpModal.classList.contains('hidden') &&
+      now - lastInteractionAt > 4500
+    ) {
+      const sol = solvePuzzle(currentLevel, activeMask, steps, { maxStates: 10000 });
+      if (sol.solvable && sol.moves.length > 0) {
+        idleNudgeMove = sol.moves[0];
+        updateHudUI();
+      }
+    }
+
+    const activeGuide = hintMove || coachMove || idleNudgeMove;
+
     // Draw active 3D glossy hoops
     for (let i = 0; i < currentLevel.rings.length; i++) {
       if (!(activeMask & (1 << i))) continue;
@@ -1293,13 +1481,27 @@ function tick(now) {
       const ry = boardCY + r.y * boardScale;
       const rr = r.r * boardScale;
       const isDragged = dragState && (dragState.ringId === i || dragState.partner === i);
-      const isHint = hintMove && hintMove.ringId === i;
+      const isGuided = activeGuide && activeGuide.ringId === i;
       drawGlossyHoop(rx, ry, rr, thick, visualAngles[i], r.gaps, r.gapHalf, r.palette, {
         isDragged,
-        isHint,
+        isHint: isGuided,
       });
-      if (isHint) {
-        drawHintArc(rx, ry, rr, hintMove.delta, t);
+      if (isGuided) {
+        drawHintArc(rx, ry, rr, activeGuide.delta, t);
+      }
+    }
+
+    // Draw subtle glowing lock-sparks at currently blocked crossings (instant gap-alignment clarity!)
+    for (let c = 0; c < currentLevel.crossings.length; c++) {
+      const cr = currentLevel.crossings[c];
+      if (!(activeMask & (1 << cr.i)) || !(activeMask & (1 << cr.j))) continue;
+      const r1 = currentLevel.rings[cr.i];
+      const r2 = currentLevel.rings[cr.j];
+      for (let k = 0; k < 2; k++) {
+        const pt = cr.pts[k];
+        if (!isAngleInGap(r1, steps[cr.i], pt.ang1) && !isAngleInGap(r2, steps[cr.j], pt.ang2)) {
+          drawBlockedCrossingSpark(boardCX + pt.x * boardScale, boardCY + pt.y * boardScale, t);
+        }
       }
     }
 
@@ -1352,9 +1554,25 @@ function tick(now) {
 window.__HOOP_TWIST__ = {
   showHome,
   startLevel,
+  resumeLevel,
   openShop,
   closeShop,
+  openHelp,
+  closeHelp,
   commitStep,
+  getRingScreenPos(id) {
+    if (!currentLevel || !currentLevel.rings[id]) return null;
+    const r = currentLevel.rings[id];
+    const cx = boardCX + r.x * boardScale;
+    const cy = boardCY + r.y * boardScale;
+    const rad = r.r * boardScale;
+    return { cx, cy, rad, tapX: cx, tapY: cy - rad };
+  },
+  getSolutionMoves() {
+    if (!currentLevel || activeMask === 0) return [];
+    const sol = solvePuzzle(currentLevel, activeMask, steps, { maxStates: 25000 });
+    return sol.solvable ? sol.moves : [];
+  },
   triggerWinPreview() {
     if (!currentLevel) startLevel(4, null);
     maxCombo = 3;
@@ -1379,6 +1597,10 @@ window.__HOOP_TWIST__ = {
       movesCount,
       economy: getEconomyState(),
       progress: { ...progress },
+      coachActive: !!coachMove,
+      hintActive: !!hintMove,
+      canResume: canResumeCampaign(),
+      steps: steps.slice(),
     };
   },
 };
