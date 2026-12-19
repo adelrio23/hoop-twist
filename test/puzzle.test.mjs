@@ -8,6 +8,14 @@ import {
   cascadeUnlink,
   findFreeRings,
 } from '../src/puzzle.js';
+import {
+  DEFAULT_ECONOMY_STATE,
+  ECONOMY_COSTS,
+  ECONOMY_PAYOUTS,
+  HOOP_THEMES,
+  IAP_CATALOG,
+  BUNDLE_ID,
+} from '../src/iap.js';
 
 console.log('--- Hoop Twist Automated Verification ---');
 
@@ -94,5 +102,37 @@ function scanDir(dir) {
 }
 scanDir(new URL('../src', import.meta.url).pathname);
 console.log('[PASS] Zero system emojis found across src/');
+
+// 4. Verify §14 F2P Coin Economy Constants & IAP Alignment
+assert.equal(DEFAULT_ECONOMY_STATE.coins, 30, 'Starting coins must be 30');
+assert.equal(DEFAULT_ECONOMY_STATE.hints, 1, 'Starting hints must be 1');
+assert.equal(DEFAULT_ECONOMY_STATE.snapFree, 0, 'Starting snapFree must be 0');
+assert.equal(ECONOMY_PAYOUTS.campaignWinBase, 8, 'Campaign win base must be 8');
+assert.equal(ECONOMY_PAYOUTS.dailyWinBase, 15, 'Daily win base must be 15');
+assert.equal(ECONOMY_PAYOUTS.parBonus, 3, 'Par bonus must be 3');
+assert.equal(ECONOMY_PAYOUTS.comboCap, 5, 'Combo bonus cap must be 5');
+assert.equal(ECONOMY_COSTS.hintCoins, 60, 'Hint cost must be 60');
+assert.equal(ECONOMY_COSTS.snapFreeCoins, 100, 'Snap Free cost must be 100');
+
+const coinSkins = HOOP_THEMES.filter((t) => !t.exclusive && t.price > 0).map((t) => t.price);
+assert.deepEqual(coinSkins, [300, 600, 1200, 2500], '4 coin themes must be tiered 300/600/1200/2500');
+const exclusiveSkin = HOOP_THEMES.find((t) => t.exclusive);
+assert.ok(exclusiveSkin && exclusiveSkin.id === 'aurora_prism', 'Starter Pack exclusive theme must exist');
+
+const byId = Object.fromEntries(IAP_CATALOG.map((p) => [p.id, p]));
+assert.equal(byId[BUNDLE_ID + '.coins_small'].grant.coins, 350, 'Coin Pouch must grant 350 coins');
+assert.equal(byId[BUNDLE_ID + '.coins_medium'].grant.coins, 1300, 'Coin Chest must grant 1,300 coins');
+assert.equal(byId[BUNDLE_ID + '.coins_large'].grant.coins, 3800, 'Mega Vault must grant 3,800 coins');
+assert.equal(byId[BUNDLE_ID + '.starter_pack'].grant.coins, 500, 'Starter Pack must grant 500 coins');
+assert.equal(byId[BUNDLE_ID + '.starter_pack'].grant.adsRemoved, true, 'Starter Pack must include Remove Ads');
+assert.equal(byId[BUNDLE_ID + '.starter_pack'].grant.unlockTheme, 'aurora_prism', 'Starter Pack must unlock Aurora Prism');
+console.log('[PASS] §14 F2P Coin Economy, 4 coin themes (300/600/1200/2500), and IAP catalog verified');
+
+// 5. Verify Fredoka is completely removed from src/
+const styleTxt = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+assert.equal(/fredoka/i.test(styleTxt), false, 'Fredoka must not appear in src/style.css');
+assert.ok(styleTxt.includes('Fraunces-Variable.woff2'), 'Fraunces bundled font must be referenced');
+assert.ok(styleTxt.includes('PlusJakartaSans-Variable.woff2'), 'Plus Jakarta Sans bundled font must be referenced');
+console.log('[PASS] Distinct bundled offline fonts (Fraunces + Plus Jakarta Sans) verified; Fredoka removed');
 
 console.log(`All tests passed in ${(performance.now() - t0).toFixed(0)}ms!`);

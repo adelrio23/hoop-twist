@@ -21,6 +21,8 @@ import { Ads } from './ads.js';
 import {
   IAP_CATALOG,
   ECONOMY_COSTS,
+  ECONOMY_PAYOUTS,
+  HOOP_THEMES,
   Store,
   getEconomyState,
   subscribeEconomy,
@@ -29,6 +31,10 @@ import {
   consumeSnapFree,
   isOwned,
   getDisplayPrice,
+  getActiveTheme,
+  isThemeUnlocked,
+  purchaseTheme,
+  equipTheme,
 } from './iap.js';
 
 // ---------------- Persistent Campaign & Daily Progress ---------------------
@@ -37,10 +43,19 @@ const PROG_KEY = 'hooptwist_progress_v1';
 function loadProgress() {
   try {
     const raw = localStorage.getItem(PROG_KEY);
-    if (!raw) return { level: 1, dailyStreak: 0, lastDailyDate: null, bestCombos: {}, tutorialSeen: false };
-    return { level: 1, dailyStreak: 0, lastDailyDate: null, bestCombos: {}, tutorialSeen: false, ...JSON.parse(raw) };
+    if (!raw) return { level: 1, dailyStreak: 0, lastDailyDate: null, bestCombos: {}, tutorialSeen: false, firstMoveTipSeen: false };
+    const parsed = JSON.parse(raw);
+    return {
+      level: 1,
+      dailyStreak: 0,
+      lastDailyDate: null,
+      bestCombos: {},
+      tutorialSeen: false,
+      firstMoveTipSeen: !!parsed.tutorialSeen,
+      ...parsed,
+    };
   } catch {
-    return { level: 1, dailyStreak: 0, lastDailyDate: null, bestCombos: {}, tutorialSeen: false };
+    return { level: 1, dailyStreak: 0, lastDailyDate: null, bestCombos: {}, tutorialSeen: false, firstMoveTipSeen: false };
   }
 }
 
@@ -97,6 +112,9 @@ const shopBalHints = document.getElementById('shop-bal-hints');
 const shopBalSnaps = document.getElementById('shop-bal-snaps');
 const shopList = document.getElementById('shop-list');
 const shopStatus = document.getElementById('shop-status');
+const tabShopPacks = document.getElementById('tab-shop-packs');
+const tabShopSkins = document.getElementById('tab-shop-skins');
+let activeShopTab = 'packs';
 
 // ---------------- Game Runtime State ---------------------------------------
 let viewMode = 'home'; // 'home' | 'play'
@@ -112,8 +130,6 @@ let maxCombo = 1;
 let lastUnlinkAt = 0;
 let hintMove = null;
 let coachMove = null;
-let idleNudgeMove = null;
-let lastInteractionAt = performance.now();
 let winModalTimer = null;
 let lastWinCoins = 0;
 let doubleClaimed = false;
@@ -189,6 +205,13 @@ function showComboBadge(c) {
   comboTimer = setTimeout(() => comboToast.classList.add('hidden'), 1400);
 }
 
+function getRingPalette(ring, idx = 0) {
+  const theme = getActiveTheme();
+  const baseIdx = HOOP_PALETTES.indexOf(ring.palette);
+  const palIdx = baseIdx >= 0 ? baseIdx : idx;
+  return theme.palettes[palIdx % theme.palettes.length];
+}
+
 // ---------------- Economy & UI Sync ----------------------------------------
 function updateEconomyUI(eco = getEconomyState()) {
   homeCoinCount.textContent = String(eco.coins);
@@ -197,7 +220,19 @@ function updateEconomyUI(eco = getEconomyState()) {
   shopBalHints.textContent = String(eco.hints);
   shopBalSnaps.textContent = String(eco.snapFree);
 
-  hintBadge.textContent = eco.hints > 0 ? String(eco.hints) : String(ECONOMY_COSTS.hintCoins);
+  if (eco.hints > 0) {
+    hintBadge.textContent = String(eco.hints);
+    hintBadge.classList.remove('badge-ad');
+    btnHint.setAttribute('aria-label', 'Hint');
+  } else if (eco.coins >= ECONOMY_COSTS.hintCoins) {
+    hintBadge.textContent = String(ECONOMY_COSTS.hintCoins);
+    hintBadge.classList.remove('badge-ad');
+    btnHint.setAttribute('aria-label', 'Hint (60 Coins)');
+  } else {
+    hintBadge.textContent = 'AD';
+    hintBadge.classList.add('badge-ad');
+    btnHint.setAttribute('aria-label', 'Free Hint (Watch Ad)');
+  }
   snapBadge.textContent = eco.snapFree > 0 ? String(eco.snapFree) : String(ECONOMY_COSTS.snapFreeCoins);
 
   Ads.setAdsRemoved(eco.adsRemoved);
@@ -243,68 +278,20 @@ function updateHudUI() {
   hudRingsLeft.textContent = left === 1 ? '1 Hoop' : `${left} Hoops`;
   btnUndo.disabled = history.length === 0;
 
-  // Dynamic mechanic & early-player onboarding tip banner (KB §8-§9)
-  hudTipBar.classList.remove('coach-pulse');
-  const activeBands = currentLevel.bands.filter(
-    (b) => (activeMask & (1 << b.a)) && (activeMask & (1 << b.b))
+  // §9 Once-Ever Floating Move-1 Cue (never in flex flow, zero board shift, dismissed on Move 1 forever)
+  const showFirstTip = !!(
+    coachMove &&
+    !progress.firstMoveTipSeen &&
+    !isDailyMode &&
+    currentLevel.levelNum === 1 &&
+    movesCount === 0
   );
-  const hasActivePinned = currentLevel.rings.some(
-    (r, idx) => r.pinned && (activeMask & (1 << idx))
-  );
-
-  if (coachMove && !isDailyMode && currentLevel.levelNum === 1) {
-    hudTipBar.classList.remove('hidden');
-    hudTipBar.classList.add('coach-pulse');
-    hudTipDot.style.background = '#3CF4FF';
-    hudTipDot.style.boxShadow = '0 0 10px #3CF4FF';
-    hudTipText.textContent = movesCount === 0
-      ? 'Tap or drag the glowing hoop to twist'
-      : 'Align its open gap with the sparks!';
-  } else if (idleNudgeMove && !isDailyMode && currentLevel.levelNum <= 3) {
-    hudTipBar.classList.remove('hidden');
-    hudTipBar.classList.add('coach-pulse');
-    hudTipDot.style.background = '#FFC738';
-    hudTipDot.style.boxShadow = '0 0 10px #FFC738';
-    hudTipText.textContent = 'Try twisting the glowing hoop!';
-  } else if (activeBands.length > 0) {
-    const hasCounter = activeBands.some((b) => b.dir === -1);
-    const hasSync = activeBands.some((b) => b.dir === 1);
-    hudTipBar.classList.remove('hidden');
-    if (hasCounter && !hasSync) {
-      hudTipDot.style.background = BAND_COLORS.counter.core;
-      hudTipDot.style.boxShadow = `0 0 10px ${BAND_COLORS.counter.core}`;
-      hudTipText.textContent = 'Reverse Band: partners twist opposite directions';
-    } else if (hasSync && !hasCounter) {
-      hudTipDot.style.background = BAND_COLORS.sync.core;
-      hudTipDot.style.boxShadow = `0 0 10px ${BAND_COLORS.sync.core}`;
-      hudTipText.textContent = 'Elastic Band: twisting one spins its linked partner';
-    } else {
-      hudTipDot.style.background = '#FFC738';
-      hudTipDot.style.boxShadow = '0 0 10px #FFC738';
-      hudTipText.textContent = 'Linked Bands active: Cyan = Sync, Magenta = Reverse';
-    }
-  } else if (hasActivePinned) {
-    hudTipBar.classList.remove('hidden');
-    hudTipDot.style.background = '#DCE4F5';
-    hudTipDot.style.boxShadow = '0 0 10px #DCE4F5';
-    hudTipText.textContent = 'Bolted hoop is locked — untangle neighbors first';
-  } else if (!isDailyMode && currentLevel.levelNum === 1) {
-    hudTipBar.classList.remove('hidden');
-    hudTipDot.style.background = '#2EE89E';
-    hudTipDot.style.boxShadow = '0 0 10px #2EE89E';
-    hudTipText.textContent = 'Tap or drag a hoop to clear the sparks';
-  } else if (!isDailyMode && currentLevel.levelNum === 2) {
-    hudTipBar.classList.remove('hidden');
-    hudTipDot.style.background = '#2EE89E';
-    hudTipDot.style.boxShadow = '0 0 10px #2EE89E';
-    hudTipText.textContent = 'Clear every crossing spark on a hoop to pop it free';
-  } else if (!isDailyMode && currentLevel.levelNum === 3) {
-    hudTipBar.classList.remove('hidden');
-    hudTipDot.style.background = '#FFC738';
-    hudTipDot.style.boxShadow = '0 0 10px #FFC738';
-    hudTipText.textContent = 'Pop hoops back-to-back for Combo bonus coins';
-  } else {
-    hudTipBar.classList.add('hidden');
+  hudTipBar.classList.toggle('hidden', !showFirstTip);
+  hudTipBar.classList.toggle('coach-pulse', showFirstTip);
+  if (showFirstTip) {
+    hudTipDot.style.background = '#F7E2A0';
+    hudTipDot.style.boxShadow = '0 0 10px #F7E2A0';
+    hudTipText.textContent = 'Twist glowing hoop to unlink';
   }
 }
 
@@ -318,8 +305,8 @@ function cancelDrag() {
 
 function refreshCoachMove() {
   coachMove = null;
-  if (!currentLevel || isDailyMode || currentLevel.levelNum !== 1 || progress.tutorialSeen) return;
-  if (activeMask === 0 || movesCount >= 2) return;
+  if (!currentLevel || isDailyMode || currentLevel.levelNum !== 1 || progress.firstMoveTipSeen) return;
+  if (activeMask === 0 || movesCount > 0) return;
   const sol = solvePuzzle(currentLevel, activeMask, steps, { maxStates: 6000 });
   if (sol.solvable && sol.moves.length > 0) {
     coachMove = sol.moves[0];
@@ -348,8 +335,6 @@ function resumeLevel() {
   winModalTimer = null;
   cancelDrag();
   viewMode = 'play';
-  lastInteractionAt = performance.now();
-  idleNudgeMove = null;
   winModal.classList.add('hidden');
   shopModal.classList.add('hidden');
   helpModal.classList.add('hidden');
@@ -379,8 +364,6 @@ function startLevel(levelNum, dailyKey = null) {
   maxCombo = 1;
   lastUnlinkAt = 0;
   hintMove = null;
-  idleNudgeMove = null;
-  lastInteractionAt = performance.now();
   flyingRings.length = 0;
   snapBursts.length = 0;
 
@@ -508,9 +491,9 @@ function handleWin() {
     });
   }
 
-  const baseCoins = isDailyMode ? 50 : 25;
-  const parBonus = movesCount <= currentLevel.parMoves + 1 ? 10 : 0;
-  const comboBonus = Math.min(25, Math.max(0, (maxCombo - 1) * 5));
+  const baseCoins = isDailyMode ? ECONOMY_PAYOUTS.dailyWinBase : ECONOMY_PAYOUTS.campaignWinBase;
+  const parBonus = movesCount <= currentLevel.parMoves + 1 ? ECONOMY_PAYOUTS.parBonus : 0;
+  const comboBonus = Math.min(ECONOMY_PAYOUTS.comboCap, Math.max(0, (maxCombo - 1) * ECONOMY_PAYOUTS.comboStep));
   lastWinCoins = baseCoins + parBonus + comboBonus;
   addCoins(lastWinCoins);
 
@@ -541,7 +524,8 @@ function handleWin() {
   winMovesEl.textContent = String(movesCount);
   winComboEl.textContent = `x${maxCombo}`;
   winCoinsEl.textContent = `+${lastWinCoins}`;
-  btnDoubleLabel.textContent = `WATCH AD FOR +${lastWinCoins} BONUS COINS`;
+  btnDoubleLabel.textContent = `WATCH AD TO DOUBLE (+${lastWinCoins} COINS)`;
+  btnDoubleCoins.dataset.bonusCoins = String(lastWinCoins);
   btnDoubleCoins.classList.remove('hidden');
 
   clearTimeout(winModalTimer);
@@ -577,8 +561,11 @@ function commitStep(ringId, delta, recordUndo = true) {
   steps = nextSteps;
   movesCount++;
   hintMove = null;
-  idleNudgeMove = null;
-  lastInteractionAt = performance.now();
+  if (!progress.firstMoveTipSeen) {
+    progress.firstMoveTipSeen = true;
+    progress.tutorialSeen = true;
+    saveProgress();
+  }
 
   // Check if ring has an active band partner for SFX/stretch energy
   const hasActiveBand = currentLevel.bands.some(
@@ -597,7 +584,6 @@ function commitStep(ringId, delta, recordUndo = true) {
   updateHudUI();
   if (activeMask === 0) {
     coachMove = null;
-    idleNudgeMove = null;
     handleWin();
   }
   return true;
@@ -628,7 +614,6 @@ function hitTestRing(px, py) {
 
 canvas.addEventListener('pointerdown', (e) => {
   if (viewMode !== 'play' || !winModal.classList.contains('hidden') || !shopModal.classList.contains('hidden') || !helpModal.classList.contains('hidden')) return;
-  lastInteractionAt = performance.now();
   const rect = canvas.getBoundingClientRect();
   const px = e.clientX - rect.left;
   const py = e.clientY - rect.top;
@@ -728,70 +713,191 @@ function showShopStatus(msg) {
   shopStatus.classList.remove('hidden');
 }
 
+function setShopTab(tab) {
+  activeShopTab = tab === 'skins' ? 'skins' : 'packs';
+  if (tabShopPacks && tabShopSkins) {
+    const isPacks = activeShopTab === 'packs';
+    tabShopPacks.classList.toggle('active', isPacks);
+    tabShopPacks.setAttribute('aria-selected', String(isPacks));
+    tabShopSkins.classList.toggle('active', !isPacks);
+    tabShopSkins.setAttribute('aria-selected', String(!isPacks));
+  }
+  renderShopItems();
+}
+
+function buildThemeSwatchSvg(theme) {
+  const [c1, c2, c3] = theme.swatches;
+  return (
+    '<svg viewBox="0 0 96 46" aria-hidden="true">' +
+      '<circle cx="28" cy="24" r="14" fill="none" stroke="' + c1 + '" stroke-width="5" stroke-dasharray="68 20" stroke-linecap="round"/>' +
+      '<circle cx="48" cy="22" r="14" fill="none" stroke="' + c2 + '" stroke-width="5" stroke-dasharray="68 20" stroke-linecap="round"/>' +
+      '<circle cx="68" cy="24" r="14" fill="none" stroke="' + c3 + '" stroke-width="5" stroke-dasharray="68 20" stroke-linecap="round"/>' +
+    '</svg>'
+  );
+}
+
 function renderShopItems() {
   if (!shopList) return;
   shopList.innerHTML = '';
+  const eco = getEconomyState();
 
-  // Opt-in Rewarded Ad Card (+50 Free Coins — remains available even after Remove Ads)
+  if (activeShopTab === 'skins') {
+    const grid = document.createElement('div');
+    grid.className = 'atelier-grid';
+
+    for (const theme of HOOP_THEMES) {
+      const unlocked = isThemeUnlocked(theme.id);
+      const equipped = eco.equippedTheme === theme.id;
+      const card = document.createElement('div');
+      card.className = 'atelier-card' + (equipped ? ' active-skin' : '');
+      card.dataset.themeId = theme.id;
+
+      let btnClass = 'shop-buy-btn full';
+      let btnLabel = '';
+      let disabled = false;
+
+      if (equipped) {
+        btnClass += ' equipped';
+        btnLabel = 'EQUIPPED';
+        disabled = true;
+      } else if (unlocked) {
+        btnClass += ' equip-btn';
+        btnLabel = 'EQUIP';
+      } else if (theme.exclusive) {
+        btnClass += ' locked-btn';
+        btnLabel = 'STARTER PACK';
+      } else {
+        btnLabel = theme.price.toLocaleString() + ' COINS';
+      }
+
+      card.innerHTML =
+        '<div class="atelier-swatch-box" style="background: radial-gradient(circle at 35% 30%, ' + theme.backdrop.center + ', ' + theme.backdrop.edge + ')">' +
+          buildThemeSwatchSvg(theme) +
+        '</div>' +
+        '<div>' +
+          '<div class="atelier-name">' + theme.name + '</div>' +
+          '<div class="atelier-sub">' + theme.subtitle + '</div>' +
+        '</div>' +
+        '<button class="' + btnClass + '" data-theme-action="' + theme.id + '"' + (disabled ? ' disabled' : '') + '>' + btnLabel + '</button>';
+
+      const btn = card.querySelector('button');
+      if (!disabled) {
+        btn.addEventListener('click', () => {
+          SFX.tap();
+          if (unlocked) {
+            equipTheme(theme.id);
+            showShopStatus('Equipped ' + theme.name + '!');
+            renderShopItems();
+            return;
+          }
+          if (theme.exclusive) {
+            showShopStatus('Unlock Aurora Prism with Starter Pack!');
+            setShopTab('packs');
+            return;
+          }
+          const res = purchaseTheme(theme.id);
+          if (res.ok) {
+            SFX.coin();
+            showShopStatus('Unlocked & equipped ' + theme.name + '!');
+          } else if (res.reason === 'insufficient_coins') {
+            showShopStatus('Need ' + theme.price.toLocaleString() + ' coins for ' + theme.name + '.');
+          }
+          renderShopItems();
+        });
+      }
+      grid.appendChild(card);
+    }
+
+    shopList.appendChild(grid);
+    return;
+  }
+
+  // TAB 1: COINS & PACKS (Velvet & Brass Vault)
+  const starter = IAP_CATALOG.find((p) => p.id.endsWith('.starter_pack'));
+  if (starter) {
+    const owned = isOwned(starter.id);
+    const price = getDisplayPrice(starter.id);
+    const hero = document.createElement('div');
+    hero.className = 'vault-hero-card';
+    hero.innerHTML =
+      '<span class="vault-crest-tag">' + starter.badge + '</span>' +
+      '<div>' +
+        '<div class="vault-hero-name">' + starter.name + '</div>' +
+        '<div class="vault-hero-sub">' + starter.subtitle + '</div>' +
+      '</div>' +
+      '<button class="shop-buy-btn ' + (owned ? 'owned' : '') + '" data-product-id="' + starter.id + '" ' + (owned ? 'disabled' : '') + '>' +
+        (owned ? 'OWNED' : price) +
+      '</button>';
+    const btn = hero.querySelector('button');
+    if (!owned) {
+      btn.addEventListener('click', () => handleIapPurchase(starter, btn));
+    }
+    shopList.appendChild(hero);
+  }
+
+  // Opt-in Rewarded Ad Strip (+50 Free Coins)
   const rewCard = document.createElement('div');
-  rewCard.className = 'shop-item reward-card';
-  rewCard.innerHTML = `
-    <span class="shop-badge">FREE BONUS</span>
-    <div class="shop-item-info">
-      <div class="shop-item-name">+50 Free Coins</div>
-      <div class="shop-item-sub">Watch a short opt-in video reward</div>
-    </div>
-    <button class="shop-buy-btn free-btn" data-action="reward-coins">WATCH</button>
-  `;
+  rewCard.className = 'reward-strip';
+  rewCard.innerHTML =
+    '<div>' +
+      '<div class="reward-strip-title">+' + ECONOMY_PAYOUTS.shopRewardedCoins + ' Free Gold Coins</div>' +
+      '<div class="reward-strip-sub">Watch 1 short opt-in reward video</div>' +
+    '</div>' +
+    '<button class="shop-buy-btn free-btn" data-action="reward-coins">WATCH</button>';
   rewCard.querySelector('button').addEventListener('click', async () => {
     SFX.tap();
     const ok = await Ads.showRewarded('shop-coins');
     if (ok) {
-      addCoins(50);
+      addCoins(ECONOMY_PAYOUTS.shopRewardedCoins);
       SFX.coin();
-      showShopStatus('Earned +50 Gold Coins!');
+      showShopStatus('Earned +' + ECONOMY_PAYOUTS.shopRewardedCoins + ' Gold Coins!');
     }
   });
   shopList.appendChild(rewCard);
 
-  // StoreKit 2 IAP Catalog
+  // 2-Column Brass-Framed Grid for remaining IAPs (Remove Ads + 3 Coin Packs)
+  const grid = document.createElement('div');
+  grid.className = 'vault-grid';
   for (const item of IAP_CATALOG) {
+    if (item.id.endsWith('.starter_pack')) continue;
     const owned = item.type === 'non_consumable' && isOwned(item.id);
     const price = getDisplayPrice(item.id);
-    const card = document.createElement('div');
-    card.className = 'shop-item' + (item.badge === 'BEST VALUE' ? ' featured' : '');
-    card.innerHTML = `
-      ${item.badge ? `<span class="shop-badge">${item.badge}</span>` : ''}
-      <div class="shop-item-info">
-        <div class="shop-item-name">${item.name}</div>
-        <div class="shop-item-sub">${item.subtitle}</div>
-      </div>
-      <button class="shop-buy-btn ${owned ? 'owned' : ''}" data-product-id="${item.id}" ${owned ? 'disabled' : ''}>
-        ${owned ? 'OWNED' : price}
-      </button>
-    `;
-    const btn = card.querySelector('button');
+    const tile = document.createElement('div');
+    tile.className = 'vault-tile';
+    tile.innerHTML =
+      (item.badge ? '<span class="vault-tile-badge">' + item.badge + '</span>' : '') +
+      '<div>' +
+        '<div class="vault-tile-name">' + item.name + '</div>' +
+        '<div class="vault-tile-sub">' + item.subtitle + '</div>' +
+      '</div>' +
+      '<button class="shop-buy-btn full ' + (owned ? 'owned' : '') + '" data-product-id="' + item.id + '" ' + (owned ? 'disabled' : '') + '>' +
+        (owned ? 'OWNED' : price) +
+      '</button>';
+    const btn = tile.querySelector('button');
     if (!owned) {
-      btn.addEventListener('click', async () => {
-        SFX.tap();
-        btn.disabled = true;
-        btn.textContent = '...';
-        const res = await Store.purchase(item.id);
-        if (res.status === 'purchased') {
-          SFX.coin();
-          showShopStatus(`Purchased ${item.name}!`);
-        } else if (res.status === 'already_owned') {
-          showShopStatus(`${item.name} is already owned.`);
-        } else if (res.status === 'cancelled') {
-          showShopStatus('Purchase cancelled.');
-        } else {
-          showShopStatus(res.message || 'Could not complete purchase.');
-        }
-        renderShopItems();
-      });
+      btn.addEventListener('click', () => handleIapPurchase(item, btn));
     }
-    shopList.appendChild(card);
+    grid.appendChild(tile);
   }
+  shopList.appendChild(grid);
+}
+
+async function handleIapPurchase(item, btn) {
+  SFX.tap();
+  btn.disabled = true;
+  btn.textContent = '...';
+  const res = await Store.purchase(item.id);
+  if (res.status === 'purchased') {
+    SFX.coin();
+    showShopStatus('Purchased ' + item.name + '!');
+  } else if (res.status === 'already_owned') {
+    showShopStatus(item.name + ' is already owned.');
+  } else if (res.status === 'cancelled') {
+    showShopStatus('Purchase cancelled.');
+  } else {
+    showShopStatus(res.message || 'Could not complete purchase.');
+  }
+  renderShopItems();
 }
 
 function openShop() {
@@ -805,7 +911,6 @@ function openShop() {
 function closeShop() {
   SFX.tap();
   shopModal.classList.add('hidden');
-  lastInteractionAt = performance.now();
   // Guard terminal state (Dec 19 Lesson): never strand player on cleared board with no UI
   if (viewMode === 'play' && activeMask === 0 && winModal.classList.contains('hidden')) {
     winModal.classList.remove('hidden');
@@ -821,7 +926,6 @@ function openHelp() {
 function closeHelp() {
   SFX.tap();
   helpModal.classList.add('hidden');
-  lastInteractionAt = performance.now();
   if (viewMode === 'play' && activeMask === 0 && winModal.classList.contains('hidden')) {
     winModal.classList.remove('hidden');
   }
@@ -838,6 +942,9 @@ document.getElementById('btn-play').addEventListener('click', () => {
 });
 
 document.getElementById('home-help-btn').addEventListener('click', openHelp);
+document.getElementById('btn-home-rules')?.addEventListener('click', openHelp);
+tabShopPacks?.addEventListener('click', () => { SFX.tap(); setShopTab('packs'); });
+tabShopSkins?.addEventListener('click', () => { SFX.tap(); setShopTab('skins'); });
 document.getElementById('hud-help-btn').addEventListener('click', openHelp);
 document.getElementById('btn-help-close').addEventListener('click', closeHelp);
 document.getElementById('btn-help-close-x').addEventListener('click', closeHelp);
@@ -896,7 +1003,7 @@ btnReset.addEventListener('click', () => {
   startLevel(currentLevel.levelNum, isDailyMode ? currentLevel.dailyKey : null);
 });
 
-btnHint.addEventListener('click', () => {
+btnHint.addEventListener('click', async () => {
   if (!currentLevel || activeMask === 0) return;
   if (hintMove && (activeMask & (1 << hintMove.ringId))) {
     SFX.hint();
@@ -905,8 +1012,19 @@ btnHint.addEventListener('click', () => {
   }
   const spent = consumeHint();
   if (!spent.ok) {
-    showToast(`Need ${ECONOMY_COSTS.hintCoins} coins — opening Shop`, 1800);
-    openShop();
+    SFX.tap();
+    const rewarded = await Ads.showRewarded('free-hint');
+    if (!rewarded) {
+      showToast(`Need ${ECONOMY_COSTS.hintCoins} coins — opening Atelier`, 1800);
+      openShop();
+      return;
+    }
+    const sol = solvePuzzle(currentLevel, activeMask, steps, { maxStates: 25000 });
+    if (sol.solvable && sol.moves.length > 0) {
+      hintMove = sol.moves[0];
+      SFX.hint();
+      showToast(`Free Hint! Twist hoop ${hintMove.delta > 0 ? 'clockwise' : 'counter-clockwise'}`, 2200);
+    }
     return;
   }
   const sol = solvePuzzle(currentLevel, activeMask, steps, { maxStates: 25000 });
@@ -984,34 +1102,38 @@ Ads.onBusyChange((b) => SFX.setAdMuted(b));
 
 // ---------------- 3D Candy-Gloss Canvas Rendering --------------------------
 function drawBackdrop(t) {
-  // Deep cosmic-studio radial gradient
-  const bg = ctx.createRadialGradient(W * 0.5, H * 0.34, 20, W * 0.5, H * 0.5, Math.max(W, H) * 0.82);
-  bg.addColorStop(0, '#2A1D6D');
-  bg.addColorStop(0.45, '#150F3B');
-  bg.addColorStop(1, '#09061B');
+  const theme = getActiveTheme();
+  const bd = theme.backdrop;
+
+  // Deep velvet studio radial gradient (default: Forest Emerald & Brushed Brass)
+  const bg = ctx.createRadialGradient(W * 0.5, H * 0.34, 20, W * 0.5, H * 0.5, Math.max(W, H) * 0.85);
+  bg.addColorStop(0, bd.center);
+  bg.addColorStop(0.48, bd.mid);
+  bg.addColorStop(1, bd.edge);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  // Warm upper-left key bloom & cool lower-right cyan rim light
+  // Warm upper-left key bloom & cool lower-right rim light
   const bloom1 = ctx.createRadialGradient(W * 0.18, H * 0.18, 10, W * 0.18, H * 0.18, W * 0.65);
-  bloom1.addColorStop(0, 'rgba(255, 92, 168, 0.16)');
-  bloom1.addColorStop(1, 'rgba(255, 92, 168, 0)');
+  bloom1.addColorStop(0, bd.bloom1);
+  bloom1.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = bloom1;
   ctx.fillRect(0, 0, W, H);
 
   const bloom2 = ctx.createRadialGradient(W * 0.84, H * 0.78, 10, W * 0.84, H * 0.78, W * 0.65);
-  bloom2.addColorStop(0, 'rgba(36, 224, 255, 0.15)');
-  bloom2.addColorStop(1, 'rgba(36, 224, 255, 0)');
+  bloom2.addColorStop(0, bd.bloom2);
+  bloom2.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = bloom2;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle floating luminous bokeh motes
-  for (const m of ambientMotes) {
+  // Subtle floating luminous dust motes
+  for (let i = 0; i < ambientMotes.length; i++) {
+    const m = ambientMotes[i];
     const mx = ((m.x + Math.sin(t * 0.3 + m.phase) * 0.03) * W + W) % W;
     const my = (((m.y - t * m.speed) % 1) + 1) % 1 * H;
-    const alpha = 0.16 + 0.14 * Math.sin(t * 1.4 + m.phase);
+    const alpha = 0.15 + 0.13 * Math.sin(t * 1.4 + m.phase);
     ctx.globalAlpha = alpha;
-    ctx.fillStyle = m.hue;
+    ctx.fillStyle = bd.motes[i % bd.motes.length];
     ctx.beginPath();
     ctx.arc(mx, my, m.r, 0, TAU);
     ctx.fill();
@@ -1020,39 +1142,40 @@ function drawBackdrop(t) {
 }
 
 function drawStudioPedestal(cx, cy, rad) {
+  const ped = getActiveTheme().pedestal;
   ctx.save();
   // Outer ambient floor shadow
   const sh = ctx.createRadialGradient(cx, cy + 16, rad * 0.55, cx, cy + 16, rad * 1.18);
-  sh.addColorStop(0, 'rgba(0, 0, 0, 0.58)');
+  sh.addColorStop(0, 'rgba(0, 0, 0, 0.60)');
   sh.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = sh;
   ctx.beginPath();
   ctx.arc(cx, cy + 16, rad * 1.18, 0, TAU);
   ctx.fill();
 
-  // Sculpted deep obsidian-indigo disc pedestal (high figure-ground contrast for glossy hoops)
+  // Sculpted velvet disc pedestal (razor-sharp figure-ground contrast for glossy hoops)
   const disc = ctx.createRadialGradient(cx - rad * 0.22, cy - rad * 0.28, rad * 0.08, cx, cy, rad);
-  disc.addColorStop(0, '#1D154B');
-  disc.addColorStop(0.62, '#110C30');
-  disc.addColorStop(1, '#08051C');
+  disc.addColorStop(0, ped.center);
+  disc.addColorStop(0.62, ped.mid);
+  disc.addColorStop(1, ped.edge);
   ctx.fillStyle = disc;
   ctx.beginPath();
   ctx.arc(cx, cy, rad, 0, TAU);
   ctx.fill();
 
-  // Metallic luminous bezel rim
+  // Brushed brass luminous bezel rim
   const rim = ctx.createLinearGradient(cx - rad, cy - rad, cx + rad, cy + rad);
-  rim.addColorStop(0, 'rgba(196, 184, 255, 0.52)');
-  rim.addColorStop(0.5, 'rgba(78, 62, 165, 0.26)');
-  rim.addColorStop(1, 'rgba(60, 244, 255, 0.38)');
+  rim.addColorStop(0, ped.rim1);
+  rim.addColorStop(0.5, ped.rim2);
+  rim.addColorStop(1, ped.rim3);
   ctx.strokeStyle = rim;
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 3.2;
   ctx.beginPath();
-  ctx.arc(cx, cy, rad - 1.5, 0, TAU);
+  ctx.arc(cx, cy, rad - 1.6, 0, TAU);
   ctx.stroke();
 
-  // Subtle concentric machined dial grooves
-  ctx.strokeStyle = 'rgba(175, 160, 255, 0.08)';
+  // Subtle engraved concentric dial grooves
+  ctx.strokeStyle = ped.groove;
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.arc(cx, cy, rad * 0.78, 0, TAU);
@@ -1188,8 +1311,9 @@ function drawGlossyHoop(cx, cy, radius, thickness, angle, gaps, gapHalf, palette
     ctx.stroke();
   }
 
-  // 5. Crisp upper-left specular glass tube highlight
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.62)';
+  // 5. Crisp upper-left specular glass tube highlight (theme-aware sheen)
+  const specAlpha = getActiveTheme().specAlpha || 0.65;
+  ctx.strokeStyle = `rgba(255, 255, 255, ${specAlpha})`;
   ctx.lineWidth = Math.max(2.4, thickness * 0.22);
   for (const [s, e] of segments) {
     ctx.beginPath();
@@ -1351,10 +1475,11 @@ function drawHomeShowcase(t) {
 
   const thick = Math.max(15, boardScale * 0.115);
   const r = boardScale * 0.44;
+  const themePals = getActiveTheme().palettes;
   const pts = [
-    { x: boardCX, y: boardCY - boardScale * 0.34, pal: HOOP_PALETTES[1], a: t * 0.55 },
-    { x: boardCX - boardScale * 0.34, y: boardCY + boardScale * 0.24, pal: HOOP_PALETTES[0], a: -t * 0.55 + 1.1 },
-    { x: boardCX + boardScale * 0.34, y: boardCY + boardScale * 0.24, pal: HOOP_PALETTES[2], a: t * 0.55 + 2.3 },
+    { x: boardCX, y: boardCY - boardScale * 0.34, pal: themePals[1], a: t * 0.55 },
+    { x: boardCX - boardScale * 0.34, y: boardCY + boardScale * 0.24, pal: themePals[0], a: -t * 0.55 + 1.1 },
+    { x: boardCX + boardScale * 0.34, y: boardCY + boardScale * 0.24, pal: themePals[2], a: t * 0.55 + 2.3 },
   ];
 
   // Showcase stretchy band connecting top cyan hoop & bottom-right gold hoop
@@ -1446,32 +1571,11 @@ function tick(now) {
       const active = !!(activeMask & (1 << i));
       ctx.save();
       ctx.globalAlpha = active ? 1 : 0.25;
-      drawPegSocket(boardCX + r.x * boardScale, boardCY + r.y * boardScale, 13, r.pinned, r.palette);
+      drawPegSocket(boardCX + r.x * boardScale, boardCY + r.y * boardScale, 13, r.pinned, getRingPalette(r, i));
       ctx.restore();
     }
 
-    // Smart Idle Nudge on Levels 1-3 after 4.5s of hesitation (KB §9)
-    if (
-      !isDailyMode &&
-      currentLevel.levelNum <= 3 &&
-      activeMask !== 0 &&
-      !hintMove &&
-      !coachMove &&
-      !idleNudgeMove &&
-      !dragState &&
-      winModal.classList.contains('hidden') &&
-      shopModal.classList.contains('hidden') &&
-      helpModal.classList.contains('hidden') &&
-      now - lastInteractionAt > 4500
-    ) {
-      const sol = solvePuzzle(currentLevel, activeMask, steps, { maxStates: 10000 });
-      if (sol.solvable && sol.moves.length > 0) {
-        idleNudgeMove = sol.moves[0];
-        updateHudUI();
-      }
-    }
-
-    const activeGuide = hintMove || coachMove || idleNudgeMove;
+    const activeGuide = hintMove || coachMove;
 
     // Draw active 3D glossy hoops
     for (let i = 0; i < currentLevel.rings.length; i++) {
@@ -1482,7 +1586,7 @@ function tick(now) {
       const rr = r.r * boardScale;
       const isDragged = dragState && (dragState.ringId === i || dragState.partner === i);
       const isGuided = activeGuide && activeGuide.ringId === i;
-      drawGlossyHoop(rx, ry, rr, thick, visualAngles[i], r.gaps, r.gapHalf, r.palette, {
+      drawGlossyHoop(rx, ry, rr, thick, visualAngles[i], r.gaps, r.gapHalf, getRingPalette(r, i), {
         isDragged,
         isHint: isGuided,
       });
@@ -1524,7 +1628,7 @@ function tick(now) {
         fr.angle,
         fr.ring.gaps,
         fr.ring.gapHalf,
-        fr.ring.palette,
+        getRingPalette(fr.ring, 0),
         { alpha: fr.alpha, scale: fr.scale }
       );
     }
@@ -1557,6 +1661,9 @@ window.__HOOP_TWIST__ = {
   resumeLevel,
   openShop,
   closeShop,
+  setShopTab,
+  purchaseTheme,
+  equipTheme,
   openHelp,
   closeHelp,
   commitStep,
