@@ -13,13 +13,12 @@ export const TEST_AD_UNITS = {
 };
 
 export const LIVE_AD_UNITS = {
-  // TODO: Replace with live Hoop Twist iOS AdMob ad unit IDs before App Store release
-  interstitial: 'ca-app-pub-XXXXXXXXXXXXXXXX/YYYYYYYYYY',
-  rewarded: 'ca-app-pub-XXXXXXXXXXXXXXXX/ZZZZZZZZZZ',
+  interstitial: 'ca-app-pub-8642308061772821/1863300758',
+  rewarded: 'ca-app-pub-8642308061772821/6927925177',
   isTesting: false,
 };
 
-const USE_LIVE_ADS = false;
+const USE_LIVE_ADS = true;
 
 export const ADMOB_IOS = {
   ...(USE_LIVE_ADS ? LIVE_AD_UNITS : TEST_AD_UNITS),

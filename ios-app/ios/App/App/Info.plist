@@ -52,11 +52,9 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<!-- AdMob. GADApplicationIdentifier: Google official iOS TEST App ID during development.
-	     TODO: Replace with live Hoop Twist AdMob iOS App ID before App Store release
-	     (and flip USE_LIVE_ADS = true + LIVE_AD_UNITS in src/ads.js). -->
+	<!-- AdMob. GADApplicationIdentifier: live Hoop Twist iOS App ID (publisher pub-8642308061772821). -->
 	<key>GADApplicationIdentifier</key>
-	<string>ca-app-pub-3940256099942544~1458002511</string>
+	<string>ca-app-pub-8642308061772821~3922487886</string>
 	<key>NSUserTrackingUsageDescription</key>
 	<string>This identifier will be used to deliver personalized ads to you.</string>
 	<!-- SKAdNetwork IDs from Google's AdMob iOS quick-start guide (Google + select buyers). -->
